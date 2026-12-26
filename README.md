@@ -3,79 +3,110 @@
 </p>
 
 <p align="center">
-  <b>English</b> & <a href="README.ru.md">Русский</a>
+  <img src="docs/assets/lang-en-on.svg" alt="English"><a href="README.ru.md"><img src="docs/assets/lang-ru-off.svg" alt="Русский"></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-OPEN_BETA-c2df77?style=flat-square&amp;labelColor=171d20" alt="Open beta">
-  <img src="https://img.shields.io/badge/platform-Windows_x64-8ca6b8?style=flat-square&amp;labelColor=171d20" alt="Windows x64">
-  <img src="https://img.shields.io/badge/renderer-DX11_%2F_AVX-8ca6b8?style=flat-square&amp;labelColor=171d20" alt="DirectX 11 / AVX">
+  <img src="docs/assets/status.svg" alt="Open beta - Windows x64 - DirectX 11 / AVX">
 </p>
 
 <p align="center">
-  <b>Our priorities are to improve performance significantly, add useful new features, and make the engine more stable</b>
+  <b>An engine focused on higher performance, useful new features, and better overall stability</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/quark-engine-stalker/quark-engine/releases">Download / Releases</a> &
-  <a href="#installation-and-requirements">Installation</a> &
-  <a href="CHANGELOG.md">Changelog</a> &
-  <a href="#documentation">Documentation</a>
+  <a href="https://github.com/quark-engine-stalker/quark-engine/releases"><img
+  src="docs/assets/nav-download-en.svg" alt="Download / Releases"></a><a href="CHANGELOG.md"><img
+  src="docs/assets/nav-changelog-en.svg" alt="Changelog"></a><a href="#documentation"><img
+  src="docs/assets/nav-docs-en.svg" alt="Documentation"></a>
 </p>
 
----
+<a name="installation-and-requirements"></a>
+> [!WARNING]
+> Back up the `Anomaly\bin` and `Anomaly\gamedata` folders before installing, just in case
 
-## Support and Changelog
-
-We test the engine with **STALKER: Anomaly 1.5.3** and **STALKER: GAMMA 0.9.5.1**.
-See [CHANGELOG.md](CHANGELOG.md) for the update history.
-
-## Installation and Requirements
-
-Your CPU must support **AVX**. Install or update the [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-
-1. Make sure STALKER: Anomaly 1.5.3 and STALKER: GAMMA 0.9.5.1 are installed correctly
-2. **Back up** the `Anomaly\bin` and `Anomaly\gamedata` folders as a precaution
-3. Download the latest `AnomalyDX11AVX.rar` archive from the [Releases page](https://github.com/quark-engine-stalker/quark-engine/releases) and extract it
-4. Copy `AnomalyDX11AVX.exe`, `AnomalyDX11AVX.pdb`, and `nvngx_dlss.dll` to `Anomaly\bin`, replacing the existing files. DLSS only works if `nvngx_dlss.dll` is in the same folder as `AnomalyDX11AVX.exe`
-5. Copy the `gamedata` folder from the archive to the root of your `Anomaly` folder (next to `bin`), replacing the existing files
-6. Open **Anomaly Launcher** through MO2 (Mod Organizer), enable **Support for AVX CPU** and **Delete Shader Cache**, then start the game. The engine will recompile the shaders on the first launch
-7. To open the engine's control panel, type `quark_panel` in the console or press `Fn + F11` for ImGui. The panel includes settings for REFLEX, DLSS, FSR, and more
-
-We recommend keeping the default graphics settings. If you run into any errors, send us a report on Discord and attach the logs from `AppData\Roaming\QUARK-ENGINE\ERROR`
+1. Make sure STALKER: Anomaly 1.5.3 and vanilla STALKER: GAMMA 0.9.5.1 are installed correctly
+2. Download the latest `AnomalyDX11AVX.rar` archive from the [releases page](https://github.com/quark-engine-stalker/quark-engine/releases)
+3. Drag the contents of the `AnomalyDX11AVX.rar` archive into the root `Anomaly` folder and confirm replacing the files
+4. Launch ModOrganizer, select **Anomaly Launcher**, enable **Support for AVX CPU** and **Delete Shader Cache**, then start the game
+5. The engine has its own control panel. Type `quark_panel` in the console or press `Fn + F11` for ImGUI to open it (it includes settings for REFLEX, DLSS, FSR, and much more)
 
 <p align="center">
-  <img src="docs/assets/install-replace.png" alt="Replacing files" width="655">
-  <img src="docs/assets/gamedata.png" alt="Replacing gamedata" width="655">
-  <img src="docs/assets/Launcher.png" alt="Starting the game with Anomaly Launcher" width="655">
+  <a href="https://aka.ms/vc14/vc_redist.x64.exe"><img
+  src="docs/assets/link-vcredist.svg" alt="Microsoft Visual C++ Redistributable x64"></a>
 </p>
 
-## Source Code and Building
+<p align="center">
+  <img src="docs/assets/install.png" alt="Copying files into the Anomaly folder" width="655">
+  <img src="docs/assets/Launcher.png" alt="Starting the game with the launcher" width="655">
+</p>
+
+> [!TIP]
+> <details>
+> <summary><b>Must read</b> (click to expand)</summary>
+>
+> - Starting a new game after reinstalling the engine is recommended
+> - Keeping the default graphics settings is recommended
+> - If you install the engine on your own or any other modpack, you will most likely have to adapt the engine to your needs
+> - Even if you have done everything correctly and followed the instructions, we cannot guarantee that the engine will be fully stable and compatible with vanilla GAMMA, since GAMMA has issues of its own and is updated independently of the engine
+> - We only fix engine bugs. Bugs in scripts and mods should be fixed by their authors
+>
+> </details>
+
+> [!IMPORTANT]
+> **Found a bug?** Send us a message on Discord in the `bug-reports-ru` channel and attach the logs from:
+> ```
+> AppData\Roaming\QUARK-ENGINE\ERROR
+> ```
+>
+> **Performance problems?** Open the **PROFILER** tab in `quark_panel`, press **START RECORDING**, reproduce the problem (15-20 seconds is enough) and press **STOP**. Send us the `.tracy` file from:
+> ```
+> AppData\Roaming\QUARK-ENGINE\TRACY
+> ```
+
+<p align="center">
+  <img src="docs/assets/sec-source-en.svg" alt="Source and building">
+</p>
 
 ```text
 quark-engine/
+├── .github/
+│   └── workflows/
+│       └── build.yml    # GitHub Actions build
 ├── src/                 # Main engine source code
 │   ├── 3rd party/       # Third-party libraries and their source code
 │   └── QUARK-ENGINE.sln
 ├── sdk/                 # Headers, codec sources, and libraries used for linking
-├── docs/assets/         # README assets and installation illustrations
+├── gamedata/            # Engine scripts, configs, shaders, textures, and other files
+├── docs/assets/         # Repository artwork
 ├── licenses/            # License texts for dependencies
+├── BUILDING.md          # Build guide in English
+├── BUILDING.ru.md       # Build guide in Russian
 ├── CHANGELOG.md         # Version history in English
 ├── CHANGELOG.ru.md      # Version history in Russian
 └── License.txt          # X-Ray distribution terms
 ```
 
-The main build configuration is **`DX11-AVX | x64`**. The [build guide](BUILDING.md) includes the MSBuild command and instructions for building with [GitHub Actions](BUILDING.md#building-with-github-actions)
+<a name="documentation"></a>
+<p align="center">
+  <img src="docs/assets/sec-docs-en.svg" alt="Documentation">
+</p>
 
-## Documentation
+<p align="center">
+  <a href="BUILDING.md"><img
+  src="docs/assets/link-build-en.svg" alt="Building"></a><a href="BUILDING.md#building-with-github-actions"><img
+  src="docs/assets/link-actions.svg" alt="GitHub Actions"></a>
+</p>
 
-| Document | English | Русский |
-| :--- | :--- | :--- |
-| Project overview and installation | [README](README.md) | [README](README.ru.md) |
-| Building from source | [Building](BUILDING.md) | [Сборка](BUILDING.ru.md) |
-| Version history | [Changelog](CHANGELOG.md) | [История изменений](CHANGELOG.ru.md) |
+<p align="center">
+  <a href="License.txt"><img src="docs/assets/sec-license-en.svg" alt="License"></a>
+</p>
 
-## License and Source Code
+The original X-Ray Engine, developed for the S.T.A.L.K.E.R. game series, is the intellectual property of **GSC Game World**. The terms of use, modification, and distribution of the source code are defined in the license
 
-The original X-Ray Engine, developed for the S.T.A.L.K.E.R. game series, is the intellectual property of **GSC Game World**. The terms of use, modification, and distribution of the source code are defined in [License.txt](License.txt)
-QUARK-ENGINE is an independent, non-commercial project based on [xray-monolith](https://github.com/themrdemonized/xray-monolith), aimed at further developing and improving the engine
+QUARK-ENGINE is an independent, non-commercial project based on:
+
+<p align="center">
+  <a href="https://github.com/themrdemonized/xray-monolith"><img
+  src="docs/assets/link-xray.svg" alt="xray-monolith"></a>
+</p>

@@ -1,18 +1,29 @@
-# Сборка QUARK-ENGINE
+<p align="center">
+  <a href="BUILDING.md"><img src="docs/assets/lang-en-off.svg" alt="English"></a><img src="docs/assets/lang-ru-on.svg" alt="Русский">
+</p>
 
-[English](BUILDING.md) / **Русский**
+<a name="сборка-через-github-actions"></a>
+<p align="center">
+  <img src="docs/assets/build-1-ru.svg" alt="Сборка через GitHub Actions">
+</p>
 
-## Сборка через GitHub Actions
-
-1. Создайте форк [QUARK-ENGINE](https://github.com/quark-engine-stalker/quark-engine). Откройте вкладку **Actions** в своем форке и включите GitHub Actions
+1. Создайте форк QUARK-ENGINE. Откройте вкладку **Actions** в своем форке и включите GitHub Actions
 2. Выберите **Build QUARK-ENGINE**, нажмите **Run workflow**, укажите ветку и запустите сборку. GitHub соберет QUARK-ENGINE из исходников выбранной ветки вашего форка
 3. После успешной сборки откройте страницу запуска и скачайте архив `QUARK-ENGINE-DX11-AVX-x64-<SHA>` из раздела **Artifacts**. Вместо `<SHA>` в имени указан хеш собранного коммита
+
+<p align="center">
+  <a href="https://github.com/quark-engine-stalker/quark-engine"><img
+  src="docs/assets/link-fork.svg" alt="QUARK-ENGINE on GitHub"></a>
+</p>
 
 В архиве только `AnomalyDX11AVX.exe` и соответствующий ему `AnomalyDX11AVX.pdb`
 
 Сборка также запускается автоматически при отправке в `main` изменений в `src/`, `sdk/` или `.github/workflows/build.yml`
 
-## Инструменты
+<a name="инструменты"></a>
+<p align="center">
+  <img src="docs/assets/build-2-ru.svg" alt="Инструменты">
+</p>
 
 - Windows x64.
 - Visual Studio 2026 с workload **Desktop development with C++**.
@@ -21,18 +32,29 @@
 - Компоненты **C++ ATL** и **C++ MFC** для v145.
 - Git для получения и обновления исходников.
 
-Версии для локальной сборки указаны в [src/MsvcToolset.props](src/MsvcToolset.props). Используйте MSVC **14.52.37025**.
+Версии для локальной сборки указаны в `src/MsvcToolset.props`. Используйте MSVC **14.52.37025**.
+
+<p align="center">
+  <a href="src/MsvcToolset.props"><img
+  src="docs/assets/link-toolset.svg" alt="src/MsvcToolset.props"></a>
+</p>
 
 В этой копии исходников библиотеки vendored: дополнительный `git submodule update` не требуется. LuaJIT, OpenAL Soft, LuaBind, ODE и кодеки, для которых включены проекты, собираются из исходников. Необходимые готовые библиотеки для линковки находятся в `sdk/libraries/x64` и `src/3rd party/stackwalker/lib`.
 
-## Получение исходников
+<a name="получение-исходников"></a>
+<p align="center">
+  <img src="docs/assets/build-3-ru.svg" alt="Получение исходников">
+</p>
 
 ```powershell
 git clone https://github.com/quark-engine-stalker/quark-engine.git
 cd quark-engine
 ```
 
-## Через Visual Studio
+<a name="через-visual-studio"></a>
+<p align="center">
+  <img src="docs/assets/build-4-ru.svg" alt="Через Visual Studio">
+</p>
 
 1. Откройте **`src/QUARK-ENGINE.sln`**.
 2. Выберите **`DX11-AVX`** и платформу **`x64`**.
@@ -40,7 +62,10 @@ cd quark-engine
 
 Внутренние проекты используют `ReleaseR4-AVX` и `Release-AVX`; нужное соответствие уже задано в solution. Имя конфигурации сохранено для совместимости, однако основная сборка использует **AVX**.
 
-## Через MSBuild
+<a name="через-msbuild"></a>
+<p align="center">
+  <img src="docs/assets/build-5-ru.svg" alt="Через MSBuild">
+</p>
 
 Откройте **Developer PowerShell for VS 2026** в корне репозитория:
 
@@ -52,7 +77,10 @@ msbuild "src\QUARK-ENGINE.sln" /t:Build /p:Configuration=DX11-AVX /p:Platform=x6
 
 Сборка отдельных `.vcxproj` без контекста solution может не найти `Common.props`: относительные пути определены через `$(SolutionDir)`.
 
-## Результат
+<a name="результат"></a>
+<p align="center">
+  <img src="docs/assets/build-6-ru.svg" alt="Результат">
+</p>
 
 Основные выходные файлы:
 
@@ -63,33 +91,16 @@ _build/_game/bin_dbg/AnomalyDX11AVX.pdb
 
 Другие проекты также создают промежуточные `.lib` и `.obj` в `_build`. Эти файлы исключены из Git.
 
-Для игры замените соответствующие файлы в **`Anomaly\bin`**, как показано в [README](README.ru.md#установка-и-требования). `.pdb` должен соответствовать именно этому `.exe`, если он используется для диагностики.
+Для игры замените соответствующие файлы в **`Anomaly\bin`**, как показано в инструкции по установке. `.pdb` должен соответствовать именно этому `.exe`, если он используется для диагностики.
 
-## Сборка с профайлером Tracy
+<p align="center">
+  <a href="README.ru.md#установка-и-требования"><img
+  src="docs/assets/link-install-ru.svg" alt="Установка"></a>
+</p>
 
-Отдельная сборка для профилирования движка и Lua-скриптов в [Tracy](https://github.com/wolfpld/tracy) 0.14.1. Клиент Tracy находится в `src/3rd party/tracy` и подключается только в этой сборке, в обычном `.exe` его нет. Собирается только через MSBuild:
+Отдельной сборки для профилирования нет: Tracy 0.15.1 уже встроен в движок, а запись трейса запускается из `quark_panel`. Готовый файл `.tracy` открывается в `tracy-profiler` той же версии.
 
-```powershell
-msbuild "src\QUARK-ENGINE.sln" /t:Build /p:Configuration=DX11-AVX /p:Platform=x64 /p:PlatformToolset=v145 /p:QuarkTracy=true /m:4 /p:CL_MPCount=4
-```
-
-Результат:
-
-```text
-_build/_game_tracy/bin_dbg/AnomalyDX11AVX.exe
-_build/_game_tracy/bin_dbg/AnomalyDX11AVX.pdb
-```
-
-Промежуточные файлы пишутся в отдельные папки с суффиксом `_tracy`, поэтому обычная сборка после этого не пересобирается.
-
-Запись профиля:
-
-1. Скачайте Tracy 0.14.1 для Windows со [страницы релиза](https://github.com/wolfpld/tracy/releases/tag/v0.14.1) и запустите `tracy-profiler.exe`. Версия профайлера должна совпадать с версией клиента.
-2. Замените `.exe` и `.pdb` в `Anomaly\bin` файлами Tracy-сборки и запустите игру.
-3. В окне Tracy выберите `AnomalyDX11AVX` и нажмите **Connect**. Пока профайлер не подключён, движок данные не собирает. Подключение принимается только с этого же компьютера.
-
-Дополнительно:
-
-- Если запустить игру (MO2) от имени администратора, Tracy также собирает сэмплы CPU и переключения контекста.
-- Консольная команда `tracy_alloc 1` передаёт в Tracy каждое выделение памяти со стеком вызовов. Игра при этом заметно замедляется.
-- Чтобы видеть в профиле отдельные Lua-функции, разметьте скрипты мода утилитой `src/tools/tracy/prof_event_marker_gui.py`. Она расставляет `PROF_EVENT_BEGIN`/`PROF_EVENT_END` и сохраняет рядом с каждым файлом `.bak` для отката. Размеченные скрипты работают и в обычной сборке, но медленнее, поэтому после профилирования разметку нужно снять.
+<p align="center">
+  <a href="https://github.com/wolfpld/tracy/releases/tag/v0.15.1"><img
+  src="docs/assets/link-tracy.svg" alt="Tracy 0.15.1"></a>
+</p>

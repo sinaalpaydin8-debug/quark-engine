@@ -1,18 +1,29 @@
-# Building QUARK-ENGINE
+<p align="center">
+  <img src="docs/assets/lang-en-on.svg" alt="English"><a href="BUILDING.ru.md"><img src="docs/assets/lang-ru-off.svg" alt="Русский"></a>
+</p>
 
-**English** / [Русский](BUILDING.ru.md)
+<a name="building-with-github-actions"></a>
+<p align="center">
+  <img src="docs/assets/build-1-en.svg" alt="Building with GitHub Actions">
+</p>
 
-## Building with GitHub Actions
-
-1. Fork [QUARK-ENGINE](https://github.com/quark-engine-stalker/quark-engine). Open the **Actions** tab in your fork and enable GitHub Actions
+1. Fork QUARK-ENGINE. Open the **Actions** tab in your fork and enable GitHub Actions
 2. Select **Build QUARK-ENGINE**, click **Run workflow**, choose a branch, and start the build. GitHub builds QUARK-ENGINE from the selected branch of your fork
 3. Once the build succeeds, open the workflow run and download `QUARK-ENGINE-DX11-AVX-x64-<SHA>` from **Artifacts**. The `<SHA>` in the archive name is the hash of the commit used for the build
+
+<p align="center">
+  <a href="https://github.com/quark-engine-stalker/quark-engine"><img
+  src="docs/assets/link-fork.svg" alt="QUARK-ENGINE on GitHub"></a>
+</p>
 
 The archive contains only `AnomalyDX11AVX.exe` and its matching `AnomalyDX11AVX.pdb`
 
 Pushes to `main` that change `src/`, `sdk/`, or `.github/workflows/build.yml` also trigger a build
 
-## Tools
+<a name="tools"></a>
+<p align="center">
+  <img src="docs/assets/build-2-en.svg" alt="Tools">
+</p>
 
 - Windows x64.
 - Visual Studio 2026 with the **Desktop development with C++** workload.
@@ -21,18 +32,29 @@ Pushes to `main` that change `src/`, `sdk/`, or `.github/workflows/build.yml` al
 - **C++ ATL** and **C++ MFC** components for v145.
 - Git to obtain and update the source code.
 
-See [src/MsvcToolset.props](src/MsvcToolset.props) for the local build requirements. Use MSVC **14.52.37025**.
+See `src/MsvcToolset.props` for the local build requirements. Use MSVC **14.52.37025**.
+
+<p align="center">
+  <a href="src/MsvcToolset.props"><img
+  src="docs/assets/link-toolset.svg" alt="src/MsvcToolset.props"></a>
+</p>
 
 Dependencies are included in this source tree; an additional `git submodule update` is not required. LuaJIT, OpenAL Soft, LuaBind, ODE and codecs with included projects are built from source. Required prebuilt link libraries are located in `sdk/libraries/x64` and `src/3rd party/stackwalker/lib`.
 
-## Getting the source code
+<a name="getting-the-source-code"></a>
+<p align="center">
+  <img src="docs/assets/build-3-en.svg" alt="Getting the source code">
+</p>
 
 ```powershell
 git clone https://github.com/quark-engine-stalker/quark-engine.git
 cd quark-engine
 ```
 
-## Building with Visual Studio
+<a name="building-with-visual-studio"></a>
+<p align="center">
+  <img src="docs/assets/build-4-en.svg" alt="Building with Visual Studio">
+</p>
 
 1. Open **`src/QUARK-ENGINE.sln`**.
 2. Select the **`DX11-AVX`** configuration and **`x64`** platform.
@@ -40,7 +62,10 @@ cd quark-engine
 
 The internal projects use `ReleaseR4-AVX` and `Release-AVX`; the solution already provides the required configuration mappings. The configuration name is retained for compatibility, but the main build uses **AVX**.
 
-## Building with MSBuild
+<a name="building-with-msbuild"></a>
+<p align="center">
+  <img src="docs/assets/build-5-en.svg" alt="Building with MSBuild">
+</p>
 
 Open **Developer PowerShell for VS 2026** at the repository root:
 
@@ -52,7 +77,10 @@ Adjust the number of parallel processes to fit the available memory. Use the sam
 
 Building individual `.vcxproj` files outside the solution context may fail to locate `Common.props`: relative paths are defined through `$(SolutionDir)`.
 
-## Build output
+<a name="build-output"></a>
+<p align="center">
+  <img src="docs/assets/build-6-en.svg" alt="Build output">
+</p>
 
 The main output files are:
 
@@ -63,33 +91,16 @@ _build/_game/bin_dbg/AnomalyDX11AVX.pdb
 
 Other projects also create intermediate `.lib` and `.obj` files in `_build`. These files are excluded from Git.
 
-To use the build in the game, replace the corresponding files in **`Anomaly\bin`** as shown in the [README](README.md#installation-and-requirements). If the `.pdb` is used for diagnostics, it must match that exact `.exe`.
+To use the build in the game, replace the corresponding files in **`Anomaly\bin`** as shown in the installation guide. If the `.pdb` is used for diagnostics, it must match that exact `.exe`.
 
-## Building with the Tracy profiler
+<p align="center">
+  <a href="README.md#installation-and-requirements"><img
+  src="docs/assets/link-install-en.svg" alt="Installation"></a>
+</p>
 
-A separate build for profiling the engine and Lua scripts with [Tracy](https://github.com/wolfpld/tracy) 0.14.1. The Tracy client is located in `src/3rd party/tracy` and is compiled only into this build; the regular `.exe` does not contain it. It can be built only with MSBuild:
+There is no separate profiling build: Tracy 0.15.1 is already built into the engine, and a trace is recorded from `quark_panel`. Open the resulting `.tracy` file in `tracy-profiler` of the same version.
 
-```powershell
-msbuild "src\QUARK-ENGINE.sln" /t:Build /p:Configuration=DX11-AVX /p:Platform=x64 /p:PlatformToolset=v145 /p:QuarkTracy=true /m:4 /p:CL_MPCount=4
-```
-
-Output:
-
-```text
-_build/_game_tracy/bin_dbg/AnomalyDX11AVX.exe
-_build/_game_tracy/bin_dbg/AnomalyDX11AVX.pdb
-```
-
-Intermediate files go to separate folders with the `_tracy` suffix, so the regular build is not rebuilt afterwards.
-
-Recording a profile:
-
-1. Download Tracy 0.14.1 for Windows from the [release page](https://github.com/wolfpld/tracy/releases/tag/v0.14.1) and run `tracy-profiler.exe`. The profiler version must match the client version.
-2. Replace the `.exe` and `.pdb` in `Anomaly\bin` with the Tracy build and start the game.
-3. In the Tracy window, select `AnomalyDX11AVX` and click **Connect**. The engine collects no data until a profiler connects. Only connections from the same computer are accepted.
-
-Additionally:
-
-- When the game (MO2) runs as administrator, Tracy also collects CPU samples and context switches.
-- The console command `tracy_alloc 1` sends every memory allocation with its call stack to Tracy. This slows the game down noticeably.
-- To see individual Lua functions in the profile, mark a mod's scripts with `src/tools/tracy/prof_event_marker_gui.py`. It inserts `PROF_EVENT_BEGIN`/`PROF_EVENT_END` and keeps a `.bak` next to every file for restoring. Marked scripts also work in the regular build, but slower, so remove the markers after profiling.
+<p align="center">
+  <a href="https://github.com/wolfpld/tracy/releases/tag/v0.15.1"><img
+  src="docs/assets/link-tracy.svg" alt="Tracy 0.15.1"></a>
+</p>
