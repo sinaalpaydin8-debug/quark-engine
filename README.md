@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="https://github.com/quark-engine-stalker/quark-engine/releases"><img
-  src="docs/assets/nav-download-en.svg" alt="Download / Releases"></a><a href="CHANGELOG.md"><img
+  src="docs/assets/nav-download-en.svg" alt="Download / Releases"></a><a href="changelog/ENG"><img
   src="docs/assets/nav-changelog-en.svg" alt="Changelog"></a><a href="#documentation"><img
   src="docs/assets/nav-docs-en.svg" alt="Documentation"></a>
 </p>
@@ -82,8 +82,9 @@ quark-engine/
 ├── licenses/            # License texts for dependencies
 ├── BUILDING.md          # Build guide in English
 ├── BUILDING.ru.md       # Build guide in Russian
-├── CHANGELOG.md         # Version history in English
-├── CHANGELOG.ru.md      # Version history in Russian
+├── changelog/           # Version history, one file per version
+│   ├── ENG/             # English
+│   └── RU/              # Russian
 └── License.txt          # X-Ray distribution terms
 ```
 
