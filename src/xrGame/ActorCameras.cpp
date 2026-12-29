@@ -478,6 +478,7 @@ float firstPersonDeathHeadScale = 3.f;
 
 void CActor::cam_Update(float dt, float fFOV)
 {
+	BodycamUpdateMouse();
 	if (m_holder) return;
 
 	// HUD FOV Update
@@ -701,8 +702,11 @@ void CActor::cam_Update(float dt, float fFOV)
 		Level().Cameras().UpdateFromCamera(C);
 		if (eacFirstEye == cam_active && !Level().Cameras().GetCamEffector(cefDemo) && !Device.m_SecondViewport.IsSVPActive())
 		{
-			Cameras().ApplyDevice(_viewport_near);
+			if (!cam_BodycamApply(C, _viewport_near))
+				Cameras().ApplyDevice(_viewport_near);
 		}
+		else
+			cam_BodycamReset(nullptr); // Reseeds on the next first-eye frame.
 	}
 }
 

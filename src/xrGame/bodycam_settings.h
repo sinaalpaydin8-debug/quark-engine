@@ -1,0 +1,75 @@
+#pragma once
+
+#include "bodycam_camera_rig.h"
+#include "bodycam_simulation.h"
+
+namespace Bodycam
+{
+// Each feature owns one settings struct with its own enable flag. The
+// simulation features live in SimulationSettings (bodycam_simulation.h), the
+// camera features in bodycam_camera_rig.h.
+
+struct MovementInertiaSettings
+{
+	bool enable = true;
+	bool disable_ads = true;
+	float accel_time = 0.42f; // Seconds to reach the target speed.
+	float decel_time = 0.38f;
+	float turn_response = 0.55f; // Extra time for a reversal, as a share of the time.
+	float stop_response = 0.45f; // Scale on the time of a full stop.
+	float sprint_speed_scale = 1.f; // Divides the acceleration time while sprinting.
+};
+
+struct MouseSmoothingSettings
+{
+	bool enable = true;
+	float time_ms = 30.5f; // Low-pass response time; zero bypasses smoothing.
+};
+
+struct RuntimeConfig
+{
+	// Classic features.
+	SimulationSettings sim; // Sprint sway, lowering, fire impulse, arm IK.
+	CameraDecouplingSettings camera;
+	HeadMotionSettings head;
+	FootstepCameraSettings footstep;
+	MouseSmoothingSettings mouse_smoothing;
+	MovementInertiaSettings movement_inertia;
+};
+
+struct FloatBinding
+{
+	LPCSTR name;
+	LPCSTR console_name;
+	float* value;
+	float default_value;
+	float min_value;
+	float max_value;
+};
+
+struct BoolBinding
+{
+	LPCSTR name;
+	LPCSTR console_name;
+	bool* value;
+	bool default_value;
+	// The engine's console reads integers; this mirrors value for it.
+	int console_value;
+};
+
+RuntimeConfig& GetConfig();
+const FloatBinding* GetFloatBindings(u32& count);
+BoolBinding* GetBoolBindings(u32& count);
+void DumpConfigBindings();
+bool FootstepCameraEnabled();
+// One toggle: the sprint start presentation and the sprint camera sway.
+bool SprintTransitionEnabled();
+bool AnyEffectEnabled();
+// 0 off, 1 balanced, 2 the shipped defaults.
+constexpr int kDefaultPreset = 2;
+void ApplyPreset(int preset);
+bool GetFloat(LPCSTR name, float& value);
+bool SetFloat(LPCSTR name, float value);
+bool GetBool(LPCSTR name, bool& value);
+bool SetBool(LPCSTR name, bool value);
+} // namespace Bodycam

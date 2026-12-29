@@ -328,6 +328,10 @@ bool CHUDManager::FireposActive()
 	if (!pWeapon->GetFirepos())
 		return false;
 
+	// The bodycam view trails the aim: shots go where the weapon points.
+	if (pActor->cam_BodycamViewComposed())
+		return true;
+
 	// Firepos is active if a setting matches its respective zoom state
 	float zFac = pWeapon->GetZRotatingFactor();
 	return (psActorFlags.test(AF_FIREPOS) && zFac < 1.f)
@@ -348,6 +352,10 @@ bool CHUDManager::AimposActive()
 
 	if (!pWeapon->GetAimpos())
 		return false;
+
+	// The bodycam view trails the aim: shots go where the weapon points.
+	if (pActor->cam_BodycamViewComposed())
+		return true;
 
 	// Firepos is active if a setting matches its respective zoom state
 	float zFac = pWeapon->GetZRotatingFactor();

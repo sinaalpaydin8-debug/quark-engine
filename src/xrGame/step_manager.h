@@ -43,6 +43,12 @@ public:
 	void on_animation_start(MotionID motion_id, CBlend* blend);
 	// call on updateCL
 	void update(bool b_hud_view);
+	// Bodycam (bodycam_steps.cpp). Current phase of the step-sound schedule: left contact 0, right .5.
+	bool foot_phase(float& phase) const;
+	// Seconds per stride (both feet) of the current leg cycle; 0 if none.
+	float stride_time() const;
+	// The current leg animation is a looping two-leg cycle.
+	bool has_stride() const;
 
 	// process event
 	virtual void event_on_step()

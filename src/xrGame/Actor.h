@@ -20,6 +20,11 @@
 #include "script_export_space.h"
 
 #include "player_hud_legs.h"
+#include "bodycam_camera.h"
+#include "bodycam_movement_response.h"
+#include "bodycam_mouse_smoothing.h"
+#include "bodycam_sprint_start.h"
+#include "bodycam_reference/speed_curve.h"
 
 #ifdef STATIONARYMGUN_NEW
 #include "WeaponStatMgun.h"
@@ -353,6 +358,33 @@ public:
 
 	IC CCameraBase* cam_Active() { return cameras[cam_active]; }
 	IC CCameraBase* cam_FirstEye() { return cameras[eacFirstEye]; }
+
+	// Bodycam (bodycam_actor.cpp)
+	// Pose offset of the HUD weapon: metres and degrees.
+	bool cam_BodycamHudOffset(Fvector& pos, Fvector& rot) const;
+	// The footstep camera composed the view this frame or the last.
+	bool cam_BodycamFootstepComposed() const;
+	// The displayed view is the bodycam's, so it may differ from the aim.
+	bool cam_BodycamViewComposed() const;
+
+private:
+	Bodycam::CBodycam m_bodycam;
+	Bodycam::MouseSmoothing m_bodycam_mouse;
+	Bodycam::MovementInertiaState m_bodycam_inertia;
+	Bodycam::BrakingStride m_bodycam_brake;
+	void cam_BodycamReset(const CCameraBase* camera);
+	bool cam_BodycamApply(const CCameraBase* camera, float viewport_near);
+	// The head motion the HUD camera shares with the view.
+	bool cam_BodycamHudShare(Fvector& offset, Fmatrix& roll) const;
+	void cam_BodycamNotifyShot();
+	BodycamReference::GaitSpeedAnchors BodycamGaitAnchors() const;
+	void BodycamUpdateMovement(Fvector& control_accel, float dt);
+	void BodycamResetMovement();
+	bool BodycamMouseSmoothing();
+	void BodycamMouseLook(float yaw, float pitch);
+	void BodycamUpdateMouse();
+
+public:
 	//Swartz: actor shadow
 	IC EActorCameras active_cam() { return cam_active; } //KD: need to know which cam active outside actor methods
 	virtual void cam_Set(EActorCameras style); //Alundaio: made public

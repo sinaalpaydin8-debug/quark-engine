@@ -1284,6 +1284,14 @@ void CActor::UpdateCL()
 	}
 	Fmatrix trans;
 	Cameras().hud_camera_Matrix(trans);
+	// The weapon rides with the bodycam's head motion instead of staying behind.
+	Fvector bodycam_offset;
+	Fmatrix bodycam_roll;
+	if (cam_BodycamHudShare(bodycam_offset, bodycam_roll))
+	{
+		trans.mulB_43(bodycam_roll);
+		trans.c.add(bodycam_offset);
+	}
 
 	if (IsFocused())
 		g_player_hud->update(trans);

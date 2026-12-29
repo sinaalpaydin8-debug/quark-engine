@@ -1579,6 +1579,18 @@ void player_hud::update(const Fmatrix& cam_trans)
 		}
 	}
 
+	// Bodycam lowering and fire impulse, faded out while a script animation owns the hands.
+	Fvector bodycam_pos, bodycam_rot;
+	if (script_anim_offset_factor < 1.f && Actor()->cam_BodycamHudOffset(bodycam_pos, bodycam_rot))
+	{
+		bodycam_pos.mul(1.f - script_anim_offset_factor);
+		bodycam_rot.mul(1.f - script_anim_offset_factor);
+		m1pos.add(bodycam_pos);
+		m2pos.add(bodycam_pos);
+		m1rot.add(bodycam_rot);
+		m2rot.add(bodycam_rot);
+	}
+
 	m1rot.mul(PI / 180.f);
 	m_attach_offset.setHPB(m1rot.x, m1rot.y, m1rot.z);
 	m_attach_offset.translate_over(m1pos);

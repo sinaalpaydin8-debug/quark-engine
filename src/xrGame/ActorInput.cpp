@@ -443,6 +443,9 @@ void CActor::IR_OnKeyboardHold(int cmd)
 
 void CActor::IR_OnMouseMove(int dx, int dy)
 {
+	const bool smooth = BodycamMouseSmoothing();
+	if (!smooth)
+		m_bodycam_mouse.Reset(Device.dwFrame - 1);
 	if (hud_adj_mode)
 	{
 		g_player_hud->tune(Ivector().set(dx, dy, 0));
@@ -468,16 +471,12 @@ void CActor::IR_OnMouseMove(int dx, int dy)
 
 	CCameraBase* C = cameras[cam_active];
     float scale = (C->f_fov / g_fov) * (psMouseSens * sens_multiple) * psMouseSensScale / 50.f / LookFactor;
-	if (dx)
-	{
-		float d = float(dx) * scale;
-		cam_Active()->Move((d < 0) ? kLEFT : kRIGHT, _abs(d));
-	}
-	if (dy)
-	{
-		float d = ((psMouseInvert.test(1)) ? -1 : 1) * float(dy) * scale * psMouseSensVerticalK * 3.f / 4.f;
-		cam_Active()->Move((d > 0) ? kUP : kDOWN, _abs(d));
-	}
+	const float yaw = float(dx) * scale;
+	const float pitch = (psMouseInvert.test(1) ? -1.f : 1.f) * float(dy) * scale * psMouseSensVerticalK * 3.f / 4.f;
+	if (smooth)
+		m_bodycam_mouse.Add(yaw, pitch, Device.dwFrame);
+	else
+		BodycamMouseLook(yaw, pitch);
 }
 
 #include "HudItem.h"

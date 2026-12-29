@@ -178,6 +178,8 @@ public:
 	void UpdateFromCamera(const CCameraBase* C);
 
 	void ApplyDevice(float _viewport_near);
+	// Shows the scene from view for this frame; this manager keeps its own camera.
+	void ApplyDeviceView(const Fmatrix& view, float _viewport_near);
 	static void ResetPP();
 
 	CCameraManager(bool bApplyOnUpdate);

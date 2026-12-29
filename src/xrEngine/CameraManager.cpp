@@ -471,6 +471,20 @@ void CCameraManager::UpdatePPEffectors()
 
 extern float psHUD_FOV;
 
+void CCameraManager::ApplyDeviceView(const Fmatrix& view, float _viewport_near)
+{
+	const SCamEffectorInfo saved = m_cam_info;
+	m_cam_info.p.set(view.c);
+	m_cam_info.d.set(view.k);
+	m_cam_info.n.set(view.j);
+	m_cam_info.d.normalize();
+	m_cam_info.n.normalize();
+	m_cam_info.r.crossproduct(m_cam_info.n, m_cam_info.d);
+	m_cam_info.n.crossproduct(m_cam_info.d, m_cam_info.r);
+	ApplyDevice(_viewport_near);
+	m_cam_info = saved;
+}
+
 void CCameraManager::ApplyDevice(float _viewport_near)
 {
 	// Device params

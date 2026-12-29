@@ -49,6 +49,11 @@ void CEffectorBobbing::SetState(u32 mstate, bool limping, bool ZoomMode)
 extern float g_head_bob_factor;
 BOOL CEffectorBobbing::ProcessCam(SCamEffectorInfo& info)
 {
+	if (Actor() && Actor()->cam_BodycamFootstepComposed())
+	{
+		fReminderFactor = 0.f;
+		return TRUE; // The bodycam's footstep camera owns the head bob.
+	}
 	fTime += Device.fTimeDelta;
 	if (dwMState & ACTOR_DEFS::mcAnyMove)
 	{

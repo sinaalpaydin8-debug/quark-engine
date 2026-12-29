@@ -1474,6 +1474,53 @@
     <ClInclude Include="steering_behaviour_cohesion.h" />
     <ClInclude Include="steering_behaviour_manager.h" />
     <ClInclude Include="steering_behaviour_separation.h" />
+    <ClInclude Include="bodycam_reference\animation_blend.h" />
+    <ClInclude Include="bodycam_reference\camera.h" />
+    <ClInclude Include="bodycam_reference\camera_effects.h" />
+    <ClInclude Include="bodycam_reference\camera_intensity.h" />
+    <ClInclude Include="bodycam_reference\camera_presentation.h" />
+    <ClInclude Include="bodycam_reference\control.h" />
+    <ClInclude Include="bodycam_reference\engine_basis.h" />
+    <ClInclude Include="bodycam_reference\montage_blend.h" />
+    <ClInclude Include="bodycam_reference\mouse_shake.h" />
+    <ClInclude Include="bodycam_reference\movement.h" />
+    <ClInclude Include="bodycam_reference\movement_vibration.h" />
+    <ClInclude Include="bodycam_reference\pertrack_pose.h" />
+    <ClInclude Include="bodycam_reference\pose.h" />
+    <ClInclude Include="bodycam_reference\recoil_pose.h" />
+    <ClInclude Include="bodycam_reference\recoil_random.h" />
+    <ClInclude Include="bodycam_reference\regrip_asset_bank.h" />
+    <ClInclude Include="bodycam_reference\regrip_clip.h" />
+    <ClInclude Include="bodycam_reference\regrip_montages.h" />
+    <ClInclude Include="bodycam_reference\regrip_pose.h" />
+    <ClInclude Include="bodycam_reference\skeleton_pose.h" />
+    <ClInclude Include="bodycam_reference\step_pose.h" />
+    <ClInclude Include="bodycam_reference\transform.h" />
+    <ClInclude Include="bodycam_reference\asset_reader.h" />
+    <ClInclude Include="bodycam_reference\classic_follow.h" />
+    <ClInclude Include="bodycam_reference\classic_footstep_camera.h" />
+    <ClInclude Include="bodycam_reference\classic_regrip.h" />
+    <ClInclude Include="bodycam_reference\classic_sprint_bob.h" />
+    <ClInclude Include="bodycam_reference\constants.h" />
+    <ClInclude Include="bodycam_reference\footstep_camera_data.h" />
+    <ClInclude Include="bodycam_reference\gait_phase.h" />
+    <ClInclude Include="bodycam_reference\motion_mode.h" />
+    <ClInclude Include="bodycam_reference\reference_movement.h" />
+    <ClInclude Include="bodycam_reference\regrip_actions.h" />
+    <ClInclude Include="bodycam_reference\scalar_math.h" />
+    <ClInclude Include="bodycam_reference\speed_curve.h" />
+    <ClInclude Include="bodycam_reference\speed_modifiers.h" />
+    <ClInclude Include="bodycam_camera_rig.h" />
+    <ClInclude Include="bodycam_simulation.h" />
+    <ClInclude Include="bodycam_mouse_input.h" />
+    <ClInclude Include="bodycam_movement_response.h" />
+    <ClInclude Include="bodycam_viewmodel_profile.h" />
+    <ClInclude Include="bodycam_math.h" />
+    <ClInclude Include="bodycam_smoothing.h" />
+    <ClInclude Include="bodycam_mouse_smoothing.h" />
+    <ClInclude Include="bodycam_sprint_start.h" />
+    <ClInclude Include="bodycam_settings.h" />
+    <ClInclude Include="bodycam_camera.h" />
     <ClInclude Include="step_manager.h" />
     <ClInclude Include="step_manager_defs.h" />
     <ClInclude Include="string_table.h" />
@@ -1926,6 +1973,135 @@
     </ClCompile>
     <ClCompile Include="ActorAnimation.cpp" />
     <ClCompile Include="ActorBackpack.cpp" />
+    <ClCompile Include="bodycam_reference\animation_blend.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\camera.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\camera_effects.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\camera_intensity.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\camera_presentation.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\control.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\engine_basis.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\montage_blend.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\mouse_shake.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\movement.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\movement_vibration.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\pertrack_pose.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\pose.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\recoil_pose.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\recoil_random.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\regrip_asset_bank.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\regrip_clip.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\regrip_montages.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\regrip_pose.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\skeleton_pose.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\step_pose.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\transform.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_camera_rig.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="bodycam_simulation.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="bodycam_mouse_input.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="bodycam_movement_response.cpp" />
+    <ClCompile Include="bodycam_viewmodel_profile.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="bodycam_math.cpp" />
+    <ClCompile Include="bodycam_settings.cpp" />
+    <ClCompile Include="bodycam_camera.cpp" />
+    <ClCompile Include="bodycam_actor.cpp" />
+    <ClCompile Include="bodycam_steps.cpp" />
+    <ClCompile Include="bodycam_console.cpp" />
     <ClCompile Include="ActorCameras.cpp" />
     <ClCompile Include="ActorCondition.cpp">
       <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>

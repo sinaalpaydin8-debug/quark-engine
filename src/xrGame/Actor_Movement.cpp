@@ -16,6 +16,7 @@
 #include "actoreffector.h"
 #include "static_cast_checked.hpp"
 #include "player_hud.h"
+#include "bodycam_settings.h"
 
 #ifdef DEBUG
 #include "phdebug.h"
@@ -315,7 +316,14 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector& vControlAccel, float& Ju
 		} //(mstate_real&mcAnyMove)
 	} //peOnGround || peAtWall
 
-	if (IsGameTypeSingle() && cam_eff_factor > EPS)
+	if (Local() && g_Alive())
+		BodycamUpdateMovement(vControlAccel, dt);
+	else
+		BodycamResetMovement();
+
+	// The bodycam's footstep camera replaces the movement-entry camera effectors.
+	const bool bodycam_steps = IsFocused() && Bodycam::FootstepCameraEnabled();
+	if (!bodycam_steps && IsGameTypeSingle() && cam_eff_factor > EPS)
 	{
 		LPCSTR state_anm = NULL;
 

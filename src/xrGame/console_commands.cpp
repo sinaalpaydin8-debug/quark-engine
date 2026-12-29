@@ -63,6 +63,7 @@ extern "C"
 #include "inventory_upgrade_manager.h"
 
 #include "ai_debug_variables.h"
+#include "bodycam_camera.h"
 #include "../xrphysics/console_vars.h"
 #include <sstream>
 #include <algorithm>
@@ -3155,6 +3156,7 @@ void CCC_RegisterCommands()
 	//Not needed for a singleplayer-only mod
 	//g_OptConCom.Init();
 
+	Bodycam::RegisterConsoleCommands();
 	CMD1(CCC_MemStats, "stat_memory");
 	CMD1(CCC_MemStatsAsync, "stat_memory_async");
 #ifdef DEBUG
