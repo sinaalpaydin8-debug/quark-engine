@@ -2,7 +2,7 @@
 
 #include <memory>
 
-class attachable_hud_item;
+struct attachable_hud_item;
 class player_hud;
 
 namespace Bodycam
