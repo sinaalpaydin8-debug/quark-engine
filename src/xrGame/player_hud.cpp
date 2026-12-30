@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "player_hud.h"
+#include "bodycam_hud_arms.h"
 #include "HudItem.h"
 #include "ui_base.h"
 #include "actor.h"
@@ -654,6 +655,7 @@ u32 attachable_hud_item::anim_play(const shared_str& anm_name_b, BOOL bMixIn, co
 	u32 ret = 0;
 	if (m_attach_place_idx != SCOPE_ATTACH_IDX) {
 		ret = g_player_hud->anim_play(m_attach_place_idx, M.mid, bMixIn, md, speed);
+		m_active_hand_alias = anm->m_alias_name;
 	}
 
 	if (m_model->dcast_PKinematicsAnimated())
@@ -725,6 +727,7 @@ u32 attachable_hud_item::anim_play(const shared_str& anm_name_b, BOOL bMixIn, co
 
 player_hud::player_hud()
 {
+	m_bodycam_arms = xr_new<Bodycam::HudArms>(this);
 	m_model = nullptr;
 	m_model_2 = nullptr;
 
@@ -780,6 +783,7 @@ player_hud::player_hud()
 
 player_hud::~player_hud()
 {
+	xr_delete(m_bodycam_arms);
 	IRenderVisual* v = m_model->dcast_RenderVisual();
 	::Render->model_Delete(v);
 	m_model = nullptr;
@@ -940,6 +944,8 @@ void player_hud::load(const shared_str& player_hud_sect, bool force)
 	m_model->dcast_PKinematics()->CalculateBones(TRUE);
 	m_model_2->dcast_PKinematics()->CalculateBones_Invalidate();
 	m_model_2->dcast_PKinematics()->CalculateBones(TRUE);
+
+	m_bodycam_arms->Reset();
 
 	//--DSR-- HeatVision_start
 	m_model->dcast_RenderVisual()->MarkAsHot(true);
@@ -1610,6 +1616,24 @@ void player_hud::update(const Fmatrix& cam_trans)
 	m_model_2->dcast_PKinematics()->CalculateBones_Invalidate();
 	m_model_2->dcast_PKinematics()->CalculateBones(TRUE);
 
+	// Bodycam: bend both arms behind the weapon. The bones must be this frame's, so
+	// not beside a render, and scripted hand IK recomputes them itself.
+	Fmatrix left_item_hand_relative;
+	bool left_item_follows_hand = false;
+	if (!Device.IsFrameJobThread() && !m_arm_ik[0].enabled && !m_arm_ik[1].enabled)
+	{
+		if (attachable_hud_item* left = m_attached_items[1])
+		{
+			Fvector ypr = m_adjust_mode ? m_adjust_obj[1] : left->m_measures.m_item_attach[1];
+			ypr.mul(PI / 180.f);
+			Fmatrix offset;
+			offset.setHPB(ypr.x, ypr.y, ypr.z);
+			offset.translate_over(m_adjust_mode ? m_adjust_obj[0] : left->m_measures.m_item_attach[0]);
+			left_item_follows_hand = capture_left_hand_attachment(offset, left->m_measures.m_bLeadGunLeftHand, left_item_hand_relative);
+		}
+		m_bodycam_arms->UpdateAndApply(Actor()->BodycamArmPose(), Device.fTimeDelta, cam_trans);
+	}
+
 	for (script_layer* anm : m_script_layers)
 	{
 		if (!anm || !anm->anm || (!anm->active && anm->blend_amount == 0.f))
@@ -1738,7 +1762,11 @@ void player_hud::update(const Fmatrix& cam_trans)
 		m_attached_items[0]->update(true);
 
 	if (m_attached_items[1])
+	{
 		m_attached_items[1]->update(true);
+		if (left_item_follows_hand)
+			compose_left_hand_attachment(left_item_hand_relative, m_attached_items[1]->m_item_transform);
+	}
 
 	if (m_attached_items[SCOPE_ATTACH_IDX])
 		m_attached_items[SCOPE_ATTACH_IDX]->update(true);
@@ -1883,31 +1911,33 @@ float player_hud::SetBlendAnmTime(LPCSTR name, float time)
 }
 
 //0 = both, 1 = left, 2 = right
-void play_blend(player_hud* hud, u8 pid, const MotionID& M, BOOL bMixIn, float speed, bool script_anim = false)
+// The blend that moves the hand itself; null while a script animation has it.
+CBlend* play_blend(player_hud* hud, u8 pid, const MotionID& M, BOOL bMixIn, float speed, bool script_anim = false)
 {
+	CBlend* active = nullptr;
 	switch (pid)
 	{
 	case 0:
 	{
-		if (!script_anim && hud->script_anim_part == 2) return;
+		if (!script_anim && hud->script_anim_part == 2) return nullptr;
 		play_blend(hud, 1, M, bMixIn, speed);
-		play_blend(hud, 2, M, bMixIn, speed);
-		break;
+		return play_blend(hud, 2, M, bMixIn, speed);
 	}
 	case 1:
-		if (!script_anim && hud->script_anim_part == 1) return;
+		if (!script_anim && hud->script_anim_part == 1) return nullptr;
 		hud->m_model_2->PlayCycle(0, M, bMixIn, 0, 0, 0, speed);
-		hud->m_model_2->PlayCycle(1, M, bMixIn, 0, 0, 0, speed);
+		active = hud->m_model_2->PlayCycle(1, M, bMixIn, 0, 0, 0, speed);
 		hud->m_model_2->PlayCycle(2, M, bMixIn, 0, 0, 0, speed);
 		hud->m_model_2->dcast_PKinematics()->CalculateBones_Invalidate();
 		break;
 	case 2:
-		if (!script_anim && hud->script_anim_part == 0) return;
+		if (!script_anim && hud->script_anim_part == 0) return nullptr;
 		hud->m_model->PlayCycle(0, M, bMixIn, 0, 0, 0, speed);
-		hud->m_model->PlayCycle(2, M, bMixIn, 0, 0, 0, speed);
+		active = hud->m_model->PlayCycle(2, M, bMixIn, 0, 0, 0, speed);
 		hud->m_model->dcast_PKinematics()->CalculateBones_Invalidate();
 		break;
 	}
+	return active;
 }
 
 void player_hud::create_script_anim_item_model(LPCSTR section)
@@ -1970,7 +2000,13 @@ u32 player_hud::anim_play(u16 part, const MotionID& M, BOOL bMixIn, const CMotio
 	if (override_part != u16(-1))
 		part_id = override_part;
 
-	play_blend(this, part_id, M, bMixIn, speed);
+	CBlend* active_blend = play_blend(this, part_id, M, bMixIn, speed);
+	if (part < 2 && m_attached_items[part])
+	{
+		m_attached_items[part]->m_active_hand_alias = nullptr;
+		m_attached_items[part]->m_active_hand_motion = M;
+		m_attached_items[part]->m_active_hand_blend = active_blend;
+	}
 
 	return motion_length(M, md, speed);
 }
@@ -2146,6 +2182,10 @@ void player_hud::attach_item(CHudItem* item)
 			m_attached_items[item_idx]->m_parent_hud_item->on_b_hud_detach();
 
 		m_attached_items[item_idx] = pi;
+		pi->m_active_hand_motion.invalidate();
+		pi->m_active_hand_blend = nullptr;
+		if (item_idx == 0)
+			m_bodycam_arms->OnWeaponChanged(pi);
 
 		if (item_idx == 0 && m_attached_items[1])
 			m_attached_items[1]->m_parent_hud_item->CheckCompatibility(item);
@@ -2236,6 +2276,8 @@ void player_hud::detach_item_idx(u16 idx)
 
 	m_attached_items[idx]->m_parent_hud_item->on_b_hud_detach();
 	m_attached_items[idx] = NULL;
+	if (idx == 0)
+		m_bodycam_arms->OnWeaponChanged(nullptr);
 
 	if (idx == 1)
 	{
@@ -2298,6 +2340,28 @@ void player_hud::calc_transform(u16 attach_slot_idx, const Fmatrix& offset, Fmat
 	Fmatrix ancor_m = kin->LL_GetTransform(m_ancors[(leadGun ? 0 : attach_slot_idx)]);
 	result.mul((attach_slot_idx == 0) ? m_transform : m_transform_2, ancor_m);
 	result.mulB_43(offset);
+}
+
+bool player_hud::capture_left_hand_attachment(const Fmatrix& item_offset, bool lead_gun, Fmatrix& hand_relative) const
+{
+	if (m_ancors.size() < 2)
+		return false;
+	IKinematics* model = m_model_2->dcast_PKinematics();
+	const u16 hand = m_arm_ik[0].bones[3];
+	const u16 anchor = m_ancors[lead_gun ? 0 : 1];
+	if (hand == BI_NONE || anchor == BI_NONE || hand >= model->LL_BoneCount() || anchor >= model->LL_BoneCount())
+		return false;
+	Fmatrix inverse_hand;
+	inverse_hand.invert(model->LL_GetTransform(hand));
+	hand_relative.mul_43(inverse_hand, model->LL_GetTransform(anchor));
+	hand_relative.mulB_43(item_offset);
+	return true;
+}
+
+void player_hud::compose_left_hand_attachment(const Fmatrix& hand_relative, Fmatrix& result) const
+{
+	result.mul_43(m_transform_2, m_model_2->dcast_PKinematics()->LL_GetTransform(m_arm_ik[0].bones[3]));
+	result.mulB_43(hand_relative);
 }
 
 bool player_hud::inertion_allowed()

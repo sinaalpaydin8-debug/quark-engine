@@ -291,7 +291,7 @@ Fvector ClassicCameraRig::UpdateFootstep(const FootstepCameraSettings& settings,
 	footstep.speed = input.reference_speed;
 	footstep.sprinting = input.sprinting;
 	footstep.grounded = input.grounded;
-	const float ads = 1.f + (settings.ads - 1.f) * input.ads.blend;
+	const float ads = (1.f + (settings.ads - 1.f) * input.ads.blend) * SprintShare(settings);
 	footstep.bobScale = settings.bob * ads;
 	footstep.postureScale = settings.posture * ads;
 	footstep.lungeScale = settings.sprint_lunge * ads;
@@ -321,7 +321,7 @@ Fvector ClassicCameraRig::UpdateFootstep(const FootstepCameraSettings& settings,
 
 // Reference head roll and shake. The HUD receives the roll only; the shake is
 // view-only, as Reference anchors the arms to the body.
-void ClassicCameraRig::UpdateHead(const HeadMotionSettings& settings, const CameraRigInput& input, Fmatrix& view_rotation)
+void ClassicCameraRig::UpdateHead(const HeadMotionSettings& settings, const CameraRigInput& input, float share, Fmatrix& view_rotation)
 {
 	BodycamReference::ReferenceHeadInput head_input;
 	head_input.yaw = input.aim_yaw;
@@ -335,7 +335,7 @@ void ClassicCameraRig::UpdateHead(const HeadMotionSettings& settings, const Came
 	const auto& head = m_head.Update(head_input);
 	m_head_moved = true;
 	const double roll = head.roll * settings.roll;
-	const double shake = settings.shake;
+	const double shake = settings.shake * share;
 	m_head_roll = ToEngine(BodycamReference::ClassicRegripCameraDelta({ 0., 0., roll }));
 	view_rotation = ToEngine(
 		BodycamReference::ClassicRegripCameraDelta({ head.shake.pitch * shake, head.shake.yaw * shake, roll + head.shake.roll * shake }));
@@ -412,12 +412,15 @@ const CameraComposition& ClassicCameraRig::Compose(const CameraRigSettings& sett
 	if (!input.apply || (!camera_enabled && !footstep_enabled && !sprint_sway))
 		return m_composition;
 
+	constexpr float kSprintShareSpeed = 6.f; // 1/s
+	if (!input.paused && input.dt > 0.f)
+		m_sprint_weight += ((input.sprinting ? 1.f : 0.f) - m_sprint_weight) * (1.f - std::exp(-kSprintShareSpeed * input.dt));
 	if (footstep_enabled)
 		m_footstep_offset = UpdateFootstep(settings.footstep, input, host);
 	Fmatrix head_rotation;
 	head_rotation.identity();
 	if (camera_enabled)
-		UpdateHead(settings.head, input, head_rotation);
+		UpdateHead(settings.head, input, SprintShare(settings.footstep), head_rotation);
 	m_hud_share_frame = input.frame;
 	ComposeView(input, head_rotation);
 	m_composition.composes = true;

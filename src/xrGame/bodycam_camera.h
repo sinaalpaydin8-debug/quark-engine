@@ -1,7 +1,7 @@
 #pragma once
 // Classic bodycam for the local actor, ported to QUARK-ENGINE from
-// asuparabekon/xray-monolith-bodycam. Camera and movement only: no PiP scopes,
-// arm IK, Reference mode, NPC rules or movement physics.
+// asuparabekon/xray-monolith-bodycam. Camera, movement and arms: no PiP scopes,
+// regrip or recoil clips, Reference mode, NPC rules or movement physics.
 #include "bodycam_camera_rig.h"
 #include "bodycam_simulation.h"
 #include "bodycam_mouse_input.h"
@@ -11,6 +11,17 @@ class CCameraBase;
 
 namespace Bodycam
 {
+// Arm IK controller for the HUD rig, radians.
+struct ArmPose
+{
+	bool active = false;
+	Fvector wrist_rot = { 0.f, 0.f, 0.f };
+	Fvector arm_follow_rot = { 0.f, 0.f, 0.f };
+	float movement_weight = 0.f;
+	float movement_response = kDefaultArmIkMovementResponse;
+	float tension = 1.f; // Multiplies the arm spring speeds.
+};
+
 // The actor's state for one frame, read once from the engine.
 struct ActorFrame
 {
@@ -35,6 +46,7 @@ public:
 	const ClassicCameraRig& CameraRig() const { return m_camera_rig; }
 	void NotifyShot(float power, bool ads);
 	bool GetHudOffset(Fvector& pos, Fvector& rot) const;
+	const ArmPose& GetArmPose() const { return m_arm_pose; }
 	// Speeds in m/s and the filtered speed over its target, from Movement Inertia.
 	void SetMovementSpeed(float filtered_speed, float speed_fraction);
 
@@ -47,6 +59,7 @@ private:
 	bool m_viewmodel_active = false;
 	Fvector m_viewmodel_pos = { 0.f, 0.f, 0.f };
 	Fvector m_viewmodel_rot = { 0.f, 0.f, 0.f };
+	ArmPose m_arm_pose;
 	float m_movement_filtered_speed = 0.f;
 	float m_movement_speed_fraction = 0.f;
 };

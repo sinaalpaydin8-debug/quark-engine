@@ -1521,6 +1521,15 @@
     <ClInclude Include="bodycam_sprint_start.h" />
     <ClInclude Include="bodycam_settings.h" />
     <ClInclude Include="bodycam_camera.h" />
+    <ClInclude Include="bodycam_hud_arms.h" />
+    <ClInclude Include="bodycam_authored_key.h" />
+    <ClInclude Include="classic_handling.h" />
+    <ClInclude Include="bodycam_reference\arm_chain.h" />
+    <ClInclude Include="bodycam_reference\classic_arm_settle.h" />
+    <ClInclude Include="bodycam_reference\classic_reach.h" />
+    <ClInclude Include="bodycam_reference\classic_sway.h" />
+    <ClInclude Include="bodycam_reference\ads_sway.h" />
+    <ClInclude Include="bodycam_reference\spring.h" />
     <ClInclude Include="step_manager.h" />
     <ClInclude Include="step_manager_defs.h" />
     <ClInclude Include="string_table.h" />
@@ -2102,6 +2111,20 @@
     <ClCompile Include="bodycam_actor.cpp" />
     <ClCompile Include="bodycam_steps.cpp" />
     <ClCompile Include="bodycam_console.cpp" />
+    <ClCompile Include="bodycam_hud_arms.cpp" />
+    <ClCompile Include="bodycam_authored_key.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\ads_sway.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="bodycam_reference\spring.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
     <ClCompile Include="ActorCameras.cpp" />
     <ClCompile Include="ActorCondition.cpp">
       <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>

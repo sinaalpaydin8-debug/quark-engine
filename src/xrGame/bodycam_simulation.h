@@ -99,8 +99,8 @@ struct InputSignals
 struct SprintSwaySettings
 {
 	bool enable = true;
-	float strength = 1.5f;
-	float smoothness = 1.f;
+	float strength = 0.85f;
+	float smoothness = 0.45f;
 	float enter_time = 0.32f;
 	float exit_time = 0.48f;
 	float camera_pitch = -0.25f;
@@ -163,10 +163,10 @@ struct FireImpulseSettings
 {
 	bool enable = true;
 	float hip = 5.f;
-	float ads = 1.35f;
-	float ads_scale = 0.18f; // Extra scale on the kick at full ADS.
-	float follow_speed = 9.f;
-	float damping = 0.78f;
+	float ads = 1.f;
+	float ads_scale = 0.30f; // Extra scale on the kick at full ADS.
+	float follow_speed = 6.f;
+	float damping = 1.f;
 	float decay = 8.f;
 	float pos_cap = 0.08f;
 	float rot_cap = 8.f;

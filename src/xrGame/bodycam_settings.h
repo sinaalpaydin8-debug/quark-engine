@@ -13,16 +13,23 @@ struct MovementInertiaSettings
 {
 	bool enable = true;
 	bool disable_ads = true;
-	float accel_time = 0.42f; // Seconds to reach the target speed.
-	float decel_time = 0.38f;
-	float turn_response = 0.55f; // Extra time for a reversal, as a share of the time.
-	float stop_response = 0.45f; // Scale on the time of a full stop.
+	float accel_time = 0.30f; // Seconds to reach the target speed.
+	float decel_time = 0.40f;
+	float turn_response = 0.45f; // Extra time for a reversal, as a share of the time.
+	float stop_response = 0.50f; // Scale on the time of a full stop.
 	float sprint_speed_scale = 1.f; // Divides the acceleration time while sprinting.
+};
+
+// Two independent arm handling features.
+struct HandlingSettings
+{
+	bool directional_weapon_inertia = true; // The elbows settle after mouse movement.
+	bool movement_linked_handling = true; // The weapon moves with acceleration, stops and footsteps.
 };
 
 struct MouseSmoothingSettings
 {
-	bool enable = true;
+	bool enable = false; // It delays the aim.
 	float time_ms = 30.5f; // Low-pass response time; zero bypasses smoothing.
 };
 
@@ -35,6 +42,7 @@ struct RuntimeConfig
 	FootstepCameraSettings footstep;
 	MouseSmoothingSettings mouse_smoothing;
 	MovementInertiaSettings movement_inertia;
+	HandlingSettings handling;
 };
 
 struct FloatBinding

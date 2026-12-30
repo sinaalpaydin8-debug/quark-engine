@@ -364,11 +364,19 @@ public:
 	bool cam_BodycamHudOffset(Fvector& pos, Fvector& rot) const;
 	// The footstep camera composed the view this frame or the last.
 	bool cam_BodycamFootstepComposed() const;
+	// The pose for the HUD arm controller; inactive while the bodycam is off.
+	const Bodycam::ArmPose& BodycamArmPose() const { return m_bodycam.GetArmPose(); }
+	// The view displayed this frame, camera lag included.
+	bool cam_BodycamComposedView(Fmatrix& view) const { return m_bodycam.CameraRig().ComposedView(Device.dwFrame, view); }
+	// Counts the feet's contacts.
+	void event_on_step() override { ++m_bodycam_step_serial; }
+	u32 BodycamStepSerial() const { return m_bodycam_step_serial; }
 	// The displayed view is the bodycam's, so it may differ from the aim.
 	bool cam_BodycamViewComposed() const;
 
 private:
 	Bodycam::CBodycam m_bodycam;
+	u32 m_bodycam_step_serial = 0;
 	Bodycam::MouseSmoothing m_bodycam_mouse;
 	Bodycam::MovementInertiaState m_bodycam_inertia;
 	Bodycam::BrakingStride m_bodycam_brake;

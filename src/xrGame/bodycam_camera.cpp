@@ -32,6 +32,7 @@ void CBodycam::SetMovementSpeed(float filtered_speed, float speed_fraction)
 void CBodycam::Reset(const CCameraBase* camera, float ads_blend)
 {
 	ClearViewmodelOutput();
+	m_arm_pose = ArmPose();
 	if (!camera)
 	{
 		m_mouse_aim = MouseAimState();
@@ -93,6 +94,13 @@ const CameraComposition& CBodycam::Update(const ActorFrame& frame, CameraRigHost
 	}
 	else
 		ClearViewmodelOutput();
+
+	m_arm_pose.active = sim_output.arm_ik_active;
+	m_arm_pose.wrist_rot = ToFvector(sim_output.arm_ik_wrist_rot);
+	m_arm_pose.arm_follow_rot = ToFvector(sim_output.arm_ik_follow_rot);
+	m_arm_pose.movement_weight = sim_output.arm_ik_movement_weight;
+	m_arm_pose.movement_response = sim_output.arm_ik_movement_response;
+	m_arm_pose.tension = sim_output.arm_ik_tension;
 
 	return m_camera_rig.Compose(camera_settings, camera, m_state.signals, sim_output.sprint_sway, host);
 }

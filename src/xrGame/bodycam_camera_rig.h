@@ -19,22 +19,23 @@ constexpr float kCameraPositionRateShare = 0.8f;
 // Camera decoupling.
 struct CameraModeSettings
 {
-	float inner_gain = 0.f;
-	float follow_speed = 8.f;
-	float follow_damping = 0.85f;
+	float inner_gain = 0.04f;
+	float follow_speed = 7.f;
+	float follow_damping = 1.f;
 	float deadzone_yaw = 1.5f;
 	float deadzone_pitch = 1.f;
 	float softzone_yaw = 4.f;
 	float softzone_pitch = 3.f;
-	float max_yaw = 19.f;
-	float max_pitch = 19.f;
-	float pos = 0.025f;
+	float max_yaw = 9.f;
+	float max_pitch = 6.f;
+	float pos = 0.f; // The camera turns without sliding sideways.
 };
 
 // Aiming keeps the camera closer to the gun and lets it catch up faster.
 inline CameraModeSettings AdsCameraModeDefaults()
 {
 	CameraModeSettings ads;
+	ads.inner_gain = 0.f;
 	ads.follow_speed = 14.f;
 	ads.follow_damping = 1.f;
 	ads.deadzone_yaw = 0.8f;
@@ -50,8 +51,9 @@ inline CameraModeSettings AdsCameraModeDefaults()
 // The gun-first follow's camera lag (BodycamReference::CameraMotionTuning).
 struct FollowLagSettings
 {
-	float lag_speed_min = 4.f;
-	float lag_speed_max = 16.f;
+	// Equal, so slow and fast turns trail alike.
+	float lag_speed_min = 20.f;
+	float lag_speed_max = 20.f;
 	float lag_response = 5.f;
 	float control_smoothing = 25.f;
 };
@@ -62,7 +64,7 @@ struct CameraDecouplingSettings
 	bool follow_lag = true; // The gun-first follow takes the place of the deadzone lag.
 	CameraModeSettings hip;
 	CameraModeSettings ads = AdsCameraModeDefaults();
-	float move_pos = 0.020f;
+	float move_pos = 0.012f;
 	FollowLagSettings follow;
 
 	// The lag model the rig runs: Follow needs the feature on.
@@ -73,18 +75,19 @@ struct CameraDecouplingSettings
 // view-only).
 struct HeadMotionSettings
 {
-	float roll = .43f;
-	float shake = 1.f;
+	float roll = 0.f;
+	float shake = 0.f;
 };
 
 // Recorded Reference head motion on the native footstep schedule.
 struct FootstepCameraSettings
 {
 	bool enable = true;
-	float bob = 1.f;
+	float bob = 0.3f;
 	float posture = 2.f;
-	float sprint_lunge = 2.f;
+	float sprint_lunge = 0.f;
 	float ads = 1.f;
+	float sprint = 1.f; // Share of the motion and the head shake kept while sprinting.
 };
 
 // The settings the rig reads, where the runtime config keeps them.
@@ -191,7 +194,7 @@ private:
 	bool UpdateFollowLag(
 		const CameraDecouplingSettings& camera, const CameraRigInput& input, bool enabled, std::array<double, 3>& look_shift);
 	Fvector UpdateFootstep(const FootstepCameraSettings& settings, const CameraRigInput& input, CameraRigHost& host);
-	void UpdateHead(const HeadMotionSettings& settings, const CameraRigInput& input, Fmatrix& view_rotation);
+	void UpdateHead(const HeadMotionSettings& settings, const CameraRigInput& input, float share, Fmatrix& view_rotation);
 	void ResetHead();
 	void ComposeView(const CameraRigInput& input, const Fmatrix& head_rotation);
 
@@ -201,6 +204,8 @@ private:
 	BodycamReference::ClassicFollowOutput m_follow_output;
 	BodycamReference::ClassicFootstepCamera m_footstep;
 	BodycamReference::ClassicReferenceHead m_head;
+	float m_sprint_weight = 0.f; // 0..1, eased into and out of a sprint.
+	float SprintShare(const FootstepCameraSettings& settings) const { return 1.f + (settings.sprint - 1.f) * m_sprint_weight; }
 	// The head has moved since its last reset. Resetting rebuilds its effects,
 	// so a head that is already reset is left alone.
 	bool m_head_moved = false;

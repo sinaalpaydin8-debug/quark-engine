@@ -9,6 +9,7 @@
 #define SCOPE_ATTACH_IDX 2
 
 class player_hud;
+namespace Bodycam { class HudArms; }
 class CHudItem;
 class CMotionDef;
 
@@ -311,6 +312,11 @@ struct attachable_hud_item
 
 	player_hud_motion_container* m_hand_motions;
 
+	// The hand motion this item plays (bodycam_hud_arms.cpp). The blend is only compared, never read.
+	shared_str m_active_hand_alias;
+	MotionID m_active_hand_motion;
+	CBlend* m_active_hand_blend = nullptr;
+
 	attachable_hud_item(player_hud* pparent) : m_parent(pparent), m_upd_firedeps_frame(u32(-1)), m_parent_hud_item(nullptr),
 		m_model(nullptr), m_attach_place_idx(0) {
 	}
@@ -448,6 +454,10 @@ private:
 	xr_vector<simulated_motion> m_simulated_motions;
 	attachable_hud_item* m_attached_items[3];
 	static void _BCL FingerCallback(CBoneInstance* B);
+	Bodycam::HudArms* m_bodycam_arms = nullptr;
+	// An item in the left hand follows the hand the bodycam moves, not the animated anchor.
+	bool capture_left_hand_attachment(const Fmatrix& item_offset, bool lead_gun, Fmatrix& hand_relative) const;
+	void compose_left_hand_attachment(const Fmatrix& hand_relative, Fmatrix& result) const;
 
 public:
 	IKinematicsAnimated* m_model;

@@ -30,6 +30,7 @@ const FloatBinding g_float_bindings[] = {
 	BODYCAM_FLOAT(footstep_camera_posture, footstep.posture, 0.f, 2.f),
 	BODYCAM_FLOAT(footstep_camera_sprint_lunge, footstep.sprint_lunge, 0.f, 2.f),
 	BODYCAM_FLOAT(footstep_camera_ads, footstep.ads, 0.f, 1.f),
+	BODYCAM_FLOAT(footstep_camera_sprint, footstep.sprint, 0.f, 1.f),
 
 	// Camera decoupling: head roll and shake, hip and ADS response, the follow lag.
 	BODYCAM_FLOAT(camera_reference_roll, head.roll, 0.f, 2.f),
@@ -106,6 +107,34 @@ const FloatBinding g_float_bindings[] = {
 	BODYCAM_FLOAT(vm_lowering_combat_suppression_time, sim.lowering.combat_timeout, 0.f, 30.f),
 	BODYCAM_FLOAT(vm_lowering_layer_weight, sim.lowering.weight, 0.f, 1.f),
 
+	// Arm Inverse Kinematics.
+	BODYCAM_FLOAT(arm_ik_strength, sim.arm_ik.strength, 0.f, 4.f),
+	BODYCAM_FLOAT(arm_ik_wrist_settle_time, sim.arm_ik.wrist_settle_time, 0.16f, 3.f),
+	BODYCAM_FLOAT(arm_ik_follow_settle_time, sim.arm_ik.follow_settle_time, 0.16f, 3.f),
+	BODYCAM_FLOAT(arm_ik_follow_scale, sim.arm_ik.arm_follow_scale, 0.f, 1.f),
+	BODYCAM_FLOAT(arm_ik_ads_scale, sim.arm_ik.ads_scale, 0.f, 1.f),
+	BODYCAM_FLOAT(arm_ik_mouse_strength, sim.arm_ik.mouse_strength, 0.f, 4.f),
+	BODYCAM_FLOAT(arm_ik_mouse_sensitivity, sim.arm_ik.mouse_sensitivity, 0.1f, 4.f),
+	BODYCAM_FLOAT(arm_ik_mouse_max_yaw, sim.arm_ik.mouse_max_yaw, 0.f, 30.f),
+	BODYCAM_FLOAT(arm_ik_mouse_max_pitch, sim.arm_ik.mouse_max_pitch, 0.f, 30.f),
+	BODYCAM_FLOAT(arm_ik_mouse_max_roll, sim.arm_ik.mouse_max_roll, 0.f, 45.f),
+	BODYCAM_FLOAT(arm_ik_movement_strength, sim.arm_ik.movement_strength, 0.f, 4.f),
+	BODYCAM_FLOAT(arm_ik_movement_response, sim.arm_ik.movement_response, 0.1f, 40.f),
+	BODYCAM_FLOAT(arm_ik_slow_walk_scale, sim.arm_ik.slow_walk_scale, 0.f, 1.f),
+	BODYCAM_FLOAT(arm_ik_mouse_pitch, sim.arm_ik.mouse_pitch, -20.f, 20.f),
+	BODYCAM_FLOAT(arm_ik_mouse_yaw, sim.arm_ik.mouse_yaw, -20.f, 20.f),
+	BODYCAM_FLOAT(arm_ik_mouse_roll, sim.arm_ik.mouse_roll, -30.f, 30.f),
+	BODYCAM_FLOAT(arm_ik_wrist_scale, sim.arm_ik.wrist_scale, 0.f, 1.f),
+	BODYCAM_FLOAT(arm_ik_layer_weight, sim.arm_ik.weight, 0.f, 1.f),
+	BODYCAM_FLOAT(arm_ik_body_follow, sim.arm_ik.body_follow, 0.f, 1.f),
+	BODYCAM_FLOAT(arm_ik_shoulder_settle_time, sim.arm_ik.shoulder_settle_time, 0.03f, 1.f),
+	BODYCAM_FLOAT(arm_ik_shoulder_bounce, sim.arm_ik.shoulder_bounce, 0.f, 100.f),
+	BODYCAM_FLOAT(arm_ik_shrug_max, sim.arm_ik.shrug_max, 0.f, 30.f),
+	BODYCAM_FLOAT(arm_ik_reach_softness, sim.arm_ik.reach_softness, 0.f, 15.f),
+	BODYCAM_FLOAT(arm_ik_ads_tension, sim.arm_ik.ads_tension, 0.25f, 3.f),
+	BODYCAM_FLOAT(arm_ik_sprint_tension, sim.arm_ik.sprint_tension, 0.25f, 3.f),
+	BODYCAM_FLOAT(arm_ik_weight_influence, sim.arm_ik.weight_influence, 0.f, 1.f),
+	BODYCAM_FLOAT(arm_ik_fatigue_tension, sim.arm_ik.fatigue_tension, 0.25f, 1.f),
 };
 
 BoolBinding g_bool_bindings[] = {
@@ -116,6 +145,11 @@ BoolBinding g_bool_bindings[] = {
 	BODYCAM_BOOL(footstep_camera_enable, footstep.enable),
 	BODYCAM_BOOL(vm_lowering_enable, sim.lowering.enable),
 	BODYCAM_BOOL(vm_lowering_disable_in_combat, sim.lowering.disable_in_combat),
+	BODYCAM_BOOL(arm_ik_enable, sim.arm_ik.enable),
+	BODYCAM_BOOL(arm_ik_chain_enable, sim.arm_ik.chain),
+	BODYCAM_BOOL(arm_ik_fatigue_enable, sim.arm_ik.fatigue),
+	BODYCAM_BOOL(directional_weapon_inertia_enable, handling.directional_weapon_inertia),
+	BODYCAM_BOOL(movement_linked_handling_enable, handling.movement_linked_handling),
 	BODYCAM_BOOL(fire_impulse_enable, sim.fire.enable),
 	BODYCAM_BOOL(sprint_transition_enable, sim.sprint.enable),
 	BODYCAM_BOOL(movement_inertia_enable, movement_inertia.enable),
@@ -132,6 +166,9 @@ bool* const g_preset_features[] = {
 	&g_config.camera.enable,
 	&g_config.sim.lowering.enable,
 	&g_config.sim.fire.enable,
+	&g_config.sim.arm_ik.enable,
+	&g_config.handling.directional_weapon_inertia,
+	&g_config.handling.movement_linked_handling,
 	&g_config.sim.sprint.enable,
 	&g_config.movement_inertia.enable,
 	&g_config.footstep.enable,
@@ -169,6 +206,13 @@ const PresetFloat g_preset_floats[] = {
 	// Both presets share these values.
 	{ &g_config.camera.hip.follow_damping, 1.f, 1.f },
 	{ &g_config.sim.fire.damping, 1.f, 1.f },
+	{ &g_config.sim.arm_ik.follow_settle_time, .6444f, .6444f }, // 1.44 Hz
+	{ &g_config.sim.arm_ik.ads_scale, 0.55f, 0.55f },
+	{ &g_config.sim.arm_ik.mouse_sensitivity, 2.f, 2.f },
+	{ &g_config.sim.arm_ik.mouse_max_yaw, 5.25f, 5.25f },
+	{ &g_config.sim.arm_ik.mouse_max_pitch, 13.5f, 13.5f },
+	{ &g_config.sim.arm_ik.mouse_max_roll, 18.3f, 18.3f },
+	{ &g_config.sim.arm_ik.mouse_yaw, 20.f, 20.f },
 };
 
 void SyncConsoleMirrors()
@@ -233,7 +277,8 @@ bool AnyEffectEnabled()
 {
 	const RuntimeConfig& config = g_config;
 	return config.camera.enable || config.sim.sprint.enable || config.sim.lowering.enable || config.sim.fire.enable ||
-		config.footstep.enable;
+		config.footstep.enable || config.sim.arm_ik.enable || config.handling.directional_weapon_inertia ||
+		config.handling.movement_linked_handling;
 }
 
 bool GetFloat(LPCSTR name, float& value)
