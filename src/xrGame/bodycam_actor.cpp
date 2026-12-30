@@ -144,6 +144,7 @@ bool CActor::cam_BodycamApply(const CCameraBase* camera, float viewport_near)
 	frame.weapon_lowered = is_safemode();
 	frame.combat = m_sndShockEffector && m_sndShockEffector->InWork();
 	frame.firearm_equipped = weapon && !smart_cast<const CWeaponKnife*>(weapon);
+	view.armed = frame.firearm_equipped;
 	frame.weapon_mass = weapon ? weapon->Weight() : 0.f;
 	frame.stamina = conditions().GetPower();
 

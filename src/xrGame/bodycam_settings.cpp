@@ -47,6 +47,7 @@ const FloatBinding g_float_bindings[] = {
 	// Camera decoupling: head roll and shake, hip and ADS response, the follow lag.
 	BODYCAM_FLOAT(camera_reference_roll, head.roll, 0.f, 2.f),
 	BODYCAM_FLOAT(camera_reference_shake, head.shake, 0.f, 2.f),
+	BODYCAM_FLOAT(unarmed_camera_lag, camera.unarmed_lag, 0.f, 1.f),
 	BODYCAM_FLOAT(hip_camera_inner_zone_response, camera.hip.inner_gain, 0.f, 1.f),
 	BODYCAM_FLOAT(hip_camera_follow_speed, camera.hip.follow_speed, 0.1f, 30.f),
 	BODYCAM_FLOAT(hip_camera_follow_damping, camera.hip.follow_damping, 0.f, 3.f),

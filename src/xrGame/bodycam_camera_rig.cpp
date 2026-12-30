@@ -389,12 +389,27 @@ void ClassicCameraRig::ComposeView(const CameraRigInput& input, const Fmatrix& h
 	m_eye_shift.mad(view.k, lag.pos.z);
 }
 
+// Without a gun the displayed angles close in on the aim; the lag itself keeps running, so it comes back
+// smoothly with the gun. The sprint sway in the pitch stays.
+void ClassicCameraRig::ApplyLagShare(float unarmed_lag, const CameraRigInput& input)
+{
+	constexpr float kArmedSpeed = 5.f; // 1/s
+	if (!input.paused && input.dt > 0.f)
+		m_armed_weight += ((input.armed ? 1.f : 0.f) - m_armed_weight) * (1.f - std::exp(-kArmedSpeed * input.dt));
+	const float share = Lerp(unarmed_lag, 1.f, m_armed_weight);
+	VisualOutput& lag = m_composition.lag;
+	lag.yaw = NormalizeAngle(input.aim_yaw + AngleDifference(lag.yaw, input.aim_yaw) * share);
+	lag.pitch = input.aim_pitch + AngleDifference(lag.pitch - lag.sprint_pitch, input.aim_pitch) * share + lag.sprint_pitch;
+}
+
 // Each camera feature works alone: Camera Decoupling (look lag, roll and
 // shake), Footstep Camera, and the Sprint Transition camera sway.
 const CameraComposition& ClassicCameraRig::Compose(const CameraRigSettings& settings, const CameraRigInput& input,
 	const InputSignals& signals, const SprintSway& sway, CameraRigHost& host)
 {
 	UpdateLag(settings, input, signals, sway);
+	if (settings.camera.enable)
+		ApplyLagShare(settings.camera.unarmed_lag, input);
 	m_composition.composes = false;
 
 	const bool camera_enabled = settings.camera.enable;

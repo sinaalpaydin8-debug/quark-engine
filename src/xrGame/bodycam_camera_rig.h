@@ -66,6 +66,9 @@ struct CameraDecouplingSettings
 	CameraModeSettings ads = AdsCameraModeDefaults();
 	float move_pos = 0.012f;
 	FollowLagSettings follow;
+	// Share of the look lag kept without a gun in the hands. There is no gun to lead the view then, so the lag
+	// only feels like input delay: 0 turns the view with the mouse.
+	float unarmed_lag = 0.f;
 
 	// The lag model the rig runs: Follow needs the feature on.
 	bool FollowLag() const { return follow_lag && enable; }
@@ -122,6 +125,7 @@ struct CameraRigInput
 	AdsState ads;
 	float zoom_share = 1.f; // 1 without a magnified scope; the aiming lag shrinks with it.
 	double strafe = 0.; // -1 left, 1 right.
+	bool armed = true; // A gun is in the hands.
 	bool leaning = false;
 	bool sprinting = false;
 	float inertia_speed = 0.f; // Movement Inertia's actual speed, m/s.
@@ -197,6 +201,7 @@ private:
 	Fvector UpdateFootstep(const FootstepCameraSettings& settings, const CameraRigInput& input, CameraRigHost& host);
 	void UpdateHead(const HeadMotionSettings& settings, const CameraRigInput& input, float share, Fmatrix& view_rotation);
 	void ResetHead();
+	void ApplyLagShare(float unarmed_lag, const CameraRigInput& input);
 	void ComposeView(const CameraRigInput& input, const Fmatrix& head_rotation);
 
 	CameraState m_camera;
@@ -205,6 +210,7 @@ private:
 	BodycamReference::ClassicFollowOutput m_follow_output;
 	BodycamReference::ClassicFootstepCamera m_footstep;
 	BodycamReference::ClassicReferenceHead m_head;
+	float m_armed_weight = 0.f; // 0..1, eased as a gun is drawn or put away.
 	float m_sprint_weight = 0.f; // 0..1, eased into and out of a sprint.
 	float SprintShare(const FootstepCameraSettings& settings) const { return 1.f + (settings.sprint - 1.f) * m_sprint_weight; }
 	// The head has moved since its last reset. Resetting rebuilds its effects,
