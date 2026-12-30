@@ -181,10 +181,30 @@ BOOL motions_value::load(LPCSTR N, IReader* data, vecBones* bones)
 		{
 			if (mapped_model_bones[bone_id])
 				continue;
-			bRes = false;
+			// Some addon models list the same bone twice and skin parts of the mesh to the
+			// repeated entry. Keys are looked up by bone name, so putting the repeated entry
+			// into the partition of the first one makes both move together.
+			const u16 first_bone = find_bone_id(bones, bones->at(bone_id)->name);
+			if (first_bone != bone_id && mapped_model_bones[first_bone])
+			{
+				for (u16 part_i = 0; part_i < part_count; part_i++)
+				{
+					xr_vector<u32>& part_bones = m_partition[part_i]->bones;
+					if (std::find(part_bones.begin(), part_bones.end(), u32(first_bone)) == part_bones.end())
+						continue;
+					part_bones.push_back(bone_id);
+					break;
+				}
+				mapped_model_bones[bone_id] = TRUE;
+				continue;
+			}
+			// The base engine only complains about this in debug builds: a bone without keys
+			// follows its parent. Refuse the file only when it fits none of the model's bones.
 			Msg("! OMF '%s': no animation data for model bone '%s'", N,
 				bones->at(bone_id)->name.c_str());
 		}
+		if (std::find(mapped_model_bones.begin(), mapped_model_bones.end(), u8(TRUE)) == mapped_model_bones.end())
+			bRes = false;
 
 		if (bRes)
 		{
