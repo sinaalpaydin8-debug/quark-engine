@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "bodycam_settings.h"
 #include <dinput.h>
 #include "Actor.h"
 #include "Torch.h"
@@ -470,7 +471,9 @@ void CActor::IR_OnMouseMove(int dx, int dy)
 	const float LookFactor = GetLookFactor();
 
 	CCameraBase* C = cameras[cam_active];
-    float scale = (C->f_fov / g_fov) * (psMouseSens * sens_multiple) * psMouseSensScale / 50.f / LookFactor;
+	const float fov_share = C->f_fov / g_fov;
+	const float view_scale = IsZoomAimingMode() && cam_active == eacFirstEye ? Bodycam::ZoomMouseScale(fov_share) : fov_share;
+    float scale = view_scale * (psMouseSens * sens_multiple) * psMouseSensScale / 50.f / LookFactor;
 	const float yaw = float(dx) * scale;
 	const float pitch = (psMouseInvert.test(1) ? -1.f : 1.f) * float(dy) * scale * psMouseSensVerticalK * 3.f / 4.f;
 	if (smooth)

@@ -16,6 +16,17 @@ RuntimeConfig& GetConfig()
 	return g_config;
 }
 
+float ZoomViewShare(float fov_share)
+{
+	return std::clamp(fov_share / kPlainAimFov, 0.01f, 1.f);
+}
+
+float ZoomMouseScale(float fov_share)
+{
+	const float zoom = ZoomViewShare(fov_share);
+	return zoom < 1.f ? kPlainAimFov * std::pow(zoom, 1.f - g_config.zoom_sensitivity) : fov_share;
+}
+
 #define BODYCAM_FLOAT(name, member, minimum, maximum) { #name, "bodycam_" #name, &g_config.member, kDefaults.member, minimum, maximum }
 #define BODYCAM_BOOL(name, member) { #name, "bodycam_" #name, &g_config.member, kDefaults.member, kDefaults.member }
 
@@ -25,6 +36,7 @@ namespace
 // default and range. The UI scripts refer to settings by name only.
 const FloatBinding g_float_bindings[] = {
 	BODYCAM_FLOAT(mouse_smoothing_time_ms, mouse_smoothing.time_ms, 0.f, 60.f),
+	BODYCAM_FLOAT(zoom_sensitivity, zoom_sensitivity, 0.f, 1.f),
 	// Footstep camera.
 	BODYCAM_FLOAT(footstep_camera_bob, footstep.bob, 0.f, 2.f),
 	BODYCAM_FLOAT(footstep_camera_posture, footstep.posture, 0.f, 2.f),
@@ -182,6 +194,7 @@ struct PresetFloat
 };
 
 const PresetFloat g_preset_floats[] = {
+	{ &g_config.zoom_sensitivity, 0.f, 0.5f },
 	{ &g_config.camera.hip.inner_gain, 0.f, 0.04f },
 	{ &g_config.camera.hip.follow_speed, 12.f, 7.f },
 	{ &g_config.camera.hip.deadzone_yaw, 1.f, 1.5f },

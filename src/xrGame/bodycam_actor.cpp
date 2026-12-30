@@ -22,6 +22,7 @@
 
 extern bool g_bDisableAllInput;
 extern u32 hud_adj_mode;
+extern float g_fov;
 
 namespace
 {
@@ -122,6 +123,7 @@ bool CActor::cam_BodycamApply(const CCameraBase* camera, float viewport_near)
 	view.dt = Device.fTimeDelta;
 	view.paused = !!Device.Paused();
 	view.ads = ReadAdsState(*this);
+	view.zoom_share = view.ads.active ? Bodycam::ZoomViewShare(camera->f_fov / g_fov) : 1.f;
 	view.strafe = ((state & mcRStrafe) ? 1. : 0.) - ((state & mcLStrafe) ? 1. : 0.);
 	view.leaning = !!(state & (mcLLookout | mcRLookout));
 	view.sprinting = !!(state & mcSprint);

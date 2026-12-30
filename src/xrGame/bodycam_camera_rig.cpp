@@ -52,10 +52,13 @@ struct CameraResponse
 	float follow_speed, follow_damping, camera_pos, inner_gain;
 };
 
-CameraResponse BlendCameraResponse(const CameraDecouplingSettings& settings, float ads_blend)
+CameraResponse BlendCameraResponse(const CameraDecouplingSettings& settings, float ads_blend, float zoom_share)
 {
 	const CameraModeSettings& hip = settings.hip;
-	const CameraModeSettings& ads = settings.ads;
+	// A degree of lag covers more of a magnified view, so the zones shrink with it.
+	CameraModeSettings ads = settings.ads;
+	for (float* zone : { &ads.deadzone_yaw, &ads.deadzone_pitch, &ads.softzone_yaw, &ads.softzone_pitch, &ads.max_yaw, &ads.max_pitch })
+		*zone *= zoom_share;
 	CameraResponse r;
 	r.deadzone_yaw = DegToRad(Lerp(hip.deadzone_yaw, ads.deadzone_yaw, ads_blend));
 	r.deadzone_pitch = DegToRad(Lerp(hip.deadzone_pitch, ads.deadzone_pitch, ads_blend));
@@ -86,7 +89,7 @@ void UpdateDeadzoneLag(const CameraDecouplingSettings& settings, CameraState& st
 	if (state.was_enabled && !settings.enable)
 		state.pos.Set(0.f, 0.f, 0.f);
 	state.was_enabled = settings.enable;
-	const CameraResponse response = BlendCameraResponse(settings, input.ads.blend);
+	const CameraResponse response = BlendCameraResponse(settings, input.ads.blend, input.zoom_share);
 
 	const float angle_rate = FollowRate(response.follow_speed, response.follow_damping);
 	const float desired_yaw = CalcDesiredAngle(state.yaw, input.aim_yaw, response.deadzone_yaw, response.softzone_yaw, response.inner_gain);

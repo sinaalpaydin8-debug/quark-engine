@@ -120,6 +120,7 @@ struct CameraRigInput
 	float dt = 0.f;
 	bool paused = false;
 	AdsState ads;
+	float zoom_share = 1.f; // 1 without a magnified scope; the aiming lag shrinks with it.
 	double strafe = 0.; // -1 left, 1 right.
 	bool leaning = false;
 	bool sprinting = false;

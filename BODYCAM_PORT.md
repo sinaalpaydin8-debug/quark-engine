@@ -23,6 +23,7 @@ Console:
     bodycam_directional_weapon_inertia_enable   elbows settle after a turn
     bodycam_movement_linked_handling_enable     weapon moves with steps, starts and stops
     bodycam_arm_ik_strength 0..4                how far the arms bend
+    bodycam_zoom_sensitivity 0..1               share of the scope's mouse slowdown given back
     bodycam_footstep_camera_sprint 0..1         share of the head motion kept while sprinting
     bodycam_camera_decoupling_enable            trailing camera
     bodycam_footstep_camera_enable              head motion on footsteps

@@ -43,7 +43,16 @@ struct RuntimeConfig
 	MouseSmoothingSettings mouse_smoothing;
 	MovementInertiaSettings movement_inertia;
 	HandlingSettings handling;
+	// The engine slows the mouse by the scope's magnification. Share of that slowdown given back: 0 stock, 1 none left.
+	float zoom_sensitivity = 0.5f;
 };
+
+// Field of view, as a share of the player's own, that plain aiming reaches. Only narrower views count as zoomed.
+constexpr float kPlainAimFov = 0.75f;
+// The mouse scale the engine derives from the field of view, with the zoom slowdown eased.
+float ZoomMouseScale(float fov_share);
+// 1 for plain aiming, falling with the magnification.
+float ZoomViewShare(float fov_share);
 
 struct FloatBinding
 {
