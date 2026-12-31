@@ -341,12 +341,12 @@ bool CHUDManager::FireposActive()
 	if (!pWeapon->GetFirepos())
 		return false;
 
-	// The bodycam view trails the aim: shots go where the weapon points.
-	if (pActor->cam_BodycamViewComposed())
-		return true;
-
 	// Firepos is active if a setting matches its respective zoom state
 	float zFac = pWeapon->GetZRotatingFactor();
+	// The bodycam view trails the aim: hip shots leave the barrel. Aimed shots keep the setting, because a sight sits
+	// above the barrel and a shot from the barrel lands under its dot.
+	if (zFac < 1.f && pActor->cam_BodycamViewComposed())
+		return true;
 	return (psActorFlags.test(AF_FIREPOS) && zFac < 1.f)
 		|| (psActorFlags.test(AF_FIREPOS_ZOOM) && zFac >= 1.f);
 }
