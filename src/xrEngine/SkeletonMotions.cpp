@@ -194,8 +194,6 @@ BOOL motions_value::load(LPCSTR N, IReader* data, vecBones* bones)
 				bind_fail_note(line);
 			}
 		}
-		if (std::find(mapped_model_bones.begin(), mapped_model_bones.end(), u8(TRUE)) == mapped_model_bones.end())
-			bRes = false;
 
 		// names the model bones no partition covers so authors can fix the export
 		if (part_bone_cnt != (u16)bones->size())
