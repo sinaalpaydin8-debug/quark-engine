@@ -1,0 +1,82 @@
+#include "froxel_common.hlsli"
+
+Texture3D<float4> g_Integrated : register(t0);
+#ifdef USE_MSAA
+Texture2DMS<float4> g_Position : register(t1);
+#else
+Texture2D<float4> g_Position : register(t1);
+#endif
+Texture2D<float4> g_Tonemap : register(t2);
+
+SamplerState g_SmpLinear : register(s0);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float4 main(PSIn i) : SV_Target
+{
+    int2 pix = int2(i.pos.xy);
+#ifdef USE_MSAA
+    float viewZ = g_Position.Load(pix, 0).z;
+#else
+    float viewZ = g_Position.Load(int3(pix, 0)).z;
+#endif
+
+    // Sky pixels have viewZ <= 0.001 in X-Ray G-buffer; evaluate volumetric scattering out to max range
+    bool isSky = (viewZ <= 0.001f);
+    float evalDepth = isSky ? vCameraDir.w : min(viewZ, vCameraDir.w);
+
+    float sliceNorm = LinearDepthToSlice(evalDepth);
+
+    // Subtle spatial dither breaks up any 8-bit banding in smooth fog gradients
+    float dither = (FroxelIGN(uint3(uint2(pix), 0), vWindAndJitter.w) - 0.5f) * vInvGridParams.z * 0.5f;
+    float3 uvw = float3(i.uv, saturate(sliceNorm + dither));
+
+    // True PIP Scope (SVP) zero-cost reprojection into TargetMain's solved 3D froxel volume
+    if (vSunCascadeUVClip.z > 0.5f)
+    {
+        float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
+        float4 farClip = mul(float4(ndc, 1.0f, 1.0f), mSunCascadeXform);
+        float3 farWorld = farClip.xyz / max(abs(farClip.w), 1e-6f);
+        float3 rayDir = farWorld - vWindFieldOrigin.xyz;
+        float3 rayNorm = rayDir / max(length(rayDir), 1e-6f);
+        float cosTheta = max(dot(rayNorm, vCascadeAndLights.xyz), 0.1f);
+        float3 worldPos = vWindFieldOrigin.xyz + rayNorm * (evalDepth / cosTheta);
+
+        float4 mainClip = mul(float4(worldPos, 1.0f), mViewProj);
+        if (mainClip.w <= 1e-4f)
+            return float4(0.0f, 0.0f, 0.0f, 1.0f);
+        float2 mainNdc = mainClip.xy / mainClip.w;
+        float2 mainUV = float2(mainNdc.x * 0.5f + 0.5f, 0.5f - mainNdc.y * 0.5f);
+        float mainDepth = dot(worldPos - vCameraPos.xyz, vCameraDir.xyz);
+        if (any(mainUV < 0.0f) || any(mainUV > 1.0f) || mainDepth <= 0.05f)
+            return float4(0.0f, 0.0f, 0.0f, 1.0f);
+        float mainSlice = LinearDepthToSlice(min(mainDepth, vCameraDir.w));
+        uvw = float3(saturate(mainUV), saturate(mainSlice + dither));
+    }
+
+    float4 vol = g_Integrated.SampleLevel(g_SmpLinear, uvw, 0.0f);
+    if (any(isnan(vol)) || any(isinf(vol)))
+        vol = float4(0.0f, 0.0f, 0.0f, 1.0f);
+
+    // Expose volumetric in-scattering with eye adaptation (clamped so shaded foregrounds do not blow out sunlit mist)
+    float rawTm = g_Tonemap.Load(int3(0, 0, 0)).x;
+    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.25f, 2.4f);
+    vol.rgb *= tmScale;
+
+    // Soft sky blend preserves clear blue sky luminance while keeping volumetric sunbeams visible against the sky
+    if (isSky)
+    {
+        float skyTransScale = vSunCascadeUVClip.w;
+        float skyScatterScale = lerp(0.45f, 0.72f, saturate((skyTransScale - 0.08f) / 0.18f));
+        vol.rgb *= skyScatterScale;
+        vol.a = lerp(1.0f, vol.a, skyTransScale);
+    }
+
+    // Hardware blend state is (Src = ONE, Dest = SRC_ALPHA):
+    // OutRGB = vol.rgb + SceneRGB * vol.a
+    return float4(clamp(vol.rgb, 0.0f, 32.0f), saturate(vol.a));
+}

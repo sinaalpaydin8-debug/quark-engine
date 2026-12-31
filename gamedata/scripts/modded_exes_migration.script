@@ -1,0 +1,11 @@
+-- Legacy Lua config migration retired: engine config migrations now live in C++ migrateUserConfig() (src/xrEngine/x_ray.cpp)
+-- so script migrations never overwrite engine-migrated defaults (such as g_enemy_manager_useful_cache_time).
+function on_game_start()
+	if axr_main and axr_main.config and MODDED_EXES_VERSION then
+		local saved = axr_main.config:r_value("modded_exes", "version", 2, 0)
+		if saved ~= MODDED_EXES_VERSION then
+			axr_main.config:w_value("modded_exes", "version", MODDED_EXES_VERSION)
+			axr_main.config:save()
+		end
+	end
+end

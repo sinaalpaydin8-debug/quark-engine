@@ -1,0 +1,113 @@
+// True PIP Scope Lens Motion Vector Pass (DX12 Frame Generation: DLSS-G / FSR FG)
+// Maps TargetSVP UV-space motion vectors (cur_svp_uv - prev_svp_uv) through the exact
+// inverse local screen-to-SVP UV Jacobian into render-resolution screen UV motion vectors
+// (cur_screen_uv - prev_screen_uv), matching native_mv_prepare.cs convention.
+// Reticle lines and eyebox shadow smoothly blend back to 1P HUD scope motion.
+
+#include "svp_scope_common.h"
+#include "svp_scope_custom_reticle.h"
+#include "svp_scope_custom_shadow.h"
+
+Texture2D s_svp_mv;
+Texture2D s_svp_pos;
+
+uniform float4x4 svp_inv_view;
+uniform float4x4 svp_prev_vp;
+uniform float4   svp_proj_params; // x = P00, y = P11, z = P20, w = P21
+uniform float4   svp_hud_delta;   // xy = eyepiece HUD screen-UV delta (cur - prev), z = prev SVP VP valid
+
+float4 main(v_out I) : SV_Target
+{
+	scope_active_phase = SCOPE_PHASE_IMAGE;
+	scope = new_Scope(I);
+
+	// Compute continuous pre-quantized SVP UV matching svp_scope_custom_image.h
+	// (kept in uniform control flow so hardware ddx/ddy gradients are exact and warning-free)
+	float2 scope_tc = scope.tc0;
+	if (shader_scope_params.w < -1.5)
+	{
+		bool is_panel = (RETICLE_TYPE == RT_FLAT_SCREEN) || s3ds_thermal_on();
+		if (is_panel)
+		{
+			float vcrop = (svp_glass2.w > 0.0001) ? svp_glass2.w : 1.0;
+			scope_tc = float2(scope.tc0.x, 0.5 + (scope.tc0.y - 0.5) * vcrop);
+		}
+		if (svp_env.w > 0.5 && ddy(scope.tc0.y) < 0.0)
+			scope_tc.y = 1.0 - scope_tc.y;
+	}
+
+	// Local 2x2 screen-pixel -> SVP-UV Jacobian:
+	//   J_px = [ dSvpUv_dx.x  dSvpUv_dy.x ]
+	//          [ dSvpUv_dx.y  dSvpUv_dy.y ]
+	float2 dSvpUv_dx = ddx(scope_tc);
+	float2 dSvpUv_dy = ddy(scope_tc);
+
+	// 1. Primary SVP motion vector from TargetSVP->rt_ssfx_motion_vectors (cur_svp_uv - prev_svp_uv)
+	float2 svp_uv = saturate(scope_tc);
+	float4 rawSvpMv = s_svp_mv.SampleLevel(smp_nofilter, svp_uv, 0);
+	bool finiteSvpMv = all(isfinite(rawSvpMv.xy));
+	bool hasSvpMv = finiteSvpMv && ((abs(rawSvpMv.x) + abs(rawSvpMv.y)) > 1e-6);
+	float2 svp_mv = hasSvpMv ? rawSvpMv.xy : float2(0.0, 0.0);
+
+	// 2. Camera-reprojection fallback for un-MV'd static world / vanilla Anomaly shaders / sky
+	if (!hasSvpMv && svp_hud_delta.z > 0.5)
+	{
+		float svpDepth = s_svp_pos.SampleLevel(smp_nofilter, svp_uv, 0).z;
+		float2 svpNdc = float2(svp_uv.x * 2.0 - 1.0, 1.0 - svp_uv.y * 2.0);
+		float4 prevClip;
+		if (svpDepth > 0.01 && svpDepth < 65000.0)
+		{
+			float vx = svpDepth * (svpNdc.x - svp_proj_params.z) / max(abs(svp_proj_params.x), 1e-5);
+			float vy = svpDepth * (svpNdc.y - svp_proj_params.w) / max(abs(svp_proj_params.y), 1e-5);
+			float4 posW = mul(svp_inv_view, float4(vx, vy, svpDepth, 1.0));
+			prevClip = mul(svp_prev_vp, posW);
+		}
+		else
+		{
+			float vx = (svpNdc.x - svp_proj_params.z) / max(abs(svp_proj_params.x), 1e-5);
+			float vy = (svpNdc.y - svp_proj_params.w) / max(abs(svp_proj_params.y), 1e-5);
+			float3 viewRay = normalize(float3(vx, vy, 1.0));
+			float3 worldDir = mul((float3x3)svp_inv_view, viewRay);
+			prevClip = mul(svp_prev_vp, float4(worldDir, 0.0));
+		}
+
+		if (prevClip.w > 1e-4)
+		{
+			float2 prevNdc = prevClip.xy / prevClip.w;
+			float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
+			svp_mv = svp_uv - prevUv;
+		}
+	}
+
+	svp_mv = all(isfinite(svp_mv)) ? clamp(svp_mv, float2(-1.0, -1.0), float2(1.0, 1.0)) : float2(0.0, 0.0);
+
+	// 3. Invert J_px to obtain exact magnified screen-pixel displacement, then convert to screen UV
+	float det = dSvpUv_dx.x * dSvpUv_dy.y - dSvpUv_dy.x * dSvpUv_dx.y;
+	float2 world_delta_uv = float2(0.0, 0.0);
+	if (abs(det) > 1e-12)
+	{
+		float invDet = 1.0 / det;
+		float2 delta_px;
+		delta_px.x = ( dSvpUv_dy.y * svp_mv.x - dSvpUv_dy.x * svp_mv.y) * invDet;
+		delta_px.y = (-dSvpUv_dx.y * svp_mv.x + dSvpUv_dx.x * svp_mv.y) * invDet;
+		delta_px = clamp(delta_px, -output_res.xy, output_res.xy);
+		world_delta_uv = delta_px * output_res.zw;
+	}
+
+	// 4. Mask out reticle lines and eyebox/tube shadow (both move with the 1P weapon HUD, not the zoomed world)
+	scope_active_phase = SCOPE_PHASE_RETICLE;
+	float reticleAlpha = saturate(scope_custom_reticle(scope).a);
+
+	scope_active_phase = SCOPE_PHASE_SHADOW;
+	float shadowAlpha = saturate(scope_custom_shadow(I, scope));
+
+	float lensMask = saturate((1.0 - reticleAlpha) * (1.0 - shadowAlpha));
+
+	// 5. Combine 1P eyepiece HUD translation with Jacobian-mapped zoomed world motion
+	float2 hud_mv = svp_hud_delta.xy;
+	float2 world_mv = hud_mv + world_delta_uv;
+	float2 final_mv = lerp(hud_mv, world_mv, lensMask);
+	final_mv = all(isfinite(final_mv)) ? clamp(final_mv, float2(-1.0, -1.0), float2(1.0, 1.0)) : float2(0.0, 0.0);
+
+	return float4(final_mv, 0.0, 1.0);
+}

@@ -1,0 +1,349 @@
+#include "stdafx.h"
+#include "DetailManager.h"
+#include <algorithm>
+#ifndef _EDITOR
+#include <tbb/parallel_for.h>
+#include <tbb/blocked_range.h>
+#endif
+
+void CDetailManager::cache_Initialize()
+{
+#if defined(USE_DX11) || defined(USE_DX12)
+	for (u32 i = 0; i < dm_cache_size; ++i)
+	{
+		Slot& S = cache_pool[i];
+		S.gpu_blocks.clear_not_free();
+		S.gpu_block_cnt.clear_not_free();
+		ZeroMemory(S.gpu_part_counts, sizeof(S.gpu_part_counts));
+		ZeroMemory(S.gpu_part_min_scale, sizeof(S.gpu_part_min_scale));
+		ZeroMemory(S.gpu_part_max_scale, sizeof(S.gpu_part_max_scale));
+		S.gpu_spawn_alpha = 0.f;
+	}
+	gpu_PoolReset();
+#endif
+	// Centroid
+	cache_cx = 0;
+	cache_cz = 0;
+	m_need_mega_update = true;
+
+	// Initialize cache-grid
+	Slot* slt = cache_pool;
+	for (u32 i = 0; i < dm_cache_line; i++)
+		for (u32 j = 0; j < dm_cache_line; j++, slt++)
+		{
+			cache[i][j] = slt;
+			cache_Task(j, i, slt);
+		}
+	VERIFY(cache_Validate());
+
+	for (u32 _mz1 = 0; _mz1 < dm_cache1_line; _mz1++)
+	{
+		for (u32 _mx1 = 0; _mx1 < dm_cache1_line; _mx1++)
+		{
+			CacheSlot1& MS = cache_level1[_mz1][_mx1];
+			for (int _z = 0; _z < dm_cache1_count; _z++)
+				for (int _x = 0; _x < dm_cache1_count; _x++)
+					MS.slots[_z * dm_cache1_count + _x] = &cache[_mz1 * dm_cache1_count + _z][_mx1 * dm_cache1_count +
+						_x];
+		}
+	}
+}
+
+CDetailManager::Slot* CDetailManager::cache_Query(int r_x, int r_z)
+{
+	int gx = w2cg_X(r_x + cache_cx);
+	VERIFY(gx>=0 && gx<dm_cache_line);
+	int gz = w2cg_Z(r_z + cache_cz);
+	VERIFY(gz>=0 && gz<dm_cache_line);
+	return cache[gz][gx];
+}
+
+void CDetailManager::cache_Task(int gx, int gz, Slot* D)
+{
+	int sx = cg2w_X(gx);
+	int sz = cg2w_Z(gz);
+	DetailSlot& DS = QueryDB(sx, sz);
+
+	D->empty = (DS.id0 == DetailSlot::ID_Empty) &&
+		(DS.id1 == DetailSlot::ID_Empty) &&
+		(DS.id2 == DetailSlot::ID_Empty) &&
+		(DS.id3 == DetailSlot::ID_Empty);
+
+	// Unpacking
+	u32 old_type = D->type;
+	D->type = stPending;
+	D->sx = sx;
+	D->sz = sz;
+
+	D->vis.box.min.set(sx * dm_slot_size, DS.r_ybase(), sz * dm_slot_size);
+	D->vis.box.max.set(D->vis.box.min.x + dm_slot_size, DS.r_ybase() + DS.r_yheight(), D->vis.box.min.z + dm_slot_size);
+	D->vis.box.grow(EPS_L);
+	D->vis.box.getsphere(D->vis.sphere.P, D->vis.sphere.R);
+
+	D->frame = 0;
+	D->hidden = false;
+#if defined(USE_DX11) || defined(USE_DX12)
+	if (hw_instancing)
+		gpu_SlotFreeBlocks(*D);
+#endif
+	for (u32 i = 0; i < dm_obj_in_slot; i++)
+	{
+		D->G[i].id = DS.r_id(i);
+		D->G[i].r_items[0].clear_not_free();
+		D->G[i].r_items[1].clear_not_free();
+		D->G[i].r_items[2].clear_not_free();
+		for (u32 clr = 0; clr < D->G[i].items.size(); clr++)
+			poolSI.destroy(D->G[i].items[clr]);
+		D->G[i].items.clear();
+	}
+
+	if (old_type != stPending)
+	{
+		VERIFY(stPending == D->type);
+		cache_task.push_back(D);
+	}
+}
+
+
+BOOL CDetailManager::cache_Validate()
+{
+	for (u32 z = 0; z < dm_cache_line; z++)
+	{
+		for (u32 x = 0; x < dm_cache_line; x++)
+		{
+			int w_x = cg2w_X(x);
+			int w_z = cg2w_Z(z);
+			Slot* D = cache[z][x];
+
+			if (D->sx != w_x) return FALSE;
+			if (D->sz != w_z) return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+void CDetailManager::cache_Update(int v_x, int v_z, Fvector& view, int limit)
+{
+	bool bNeedMegaUpdate = m_need_mega_update || (cache_cx != v_x) || (cache_cz != v_z);
+	// *****	Cache shift
+	// Fast path for large camera teleports / same-map fast travel: when the shift spans the entire
+	// cache ring, recenter directly in O(N) instead of shifting one column/row at a time hundreds of times.
+	const int shift_dx = v_x - cache_cx;
+	const int shift_dz = v_z - cache_cz;
+	if (abs(shift_dx) + abs(shift_dz) >= int(dm_cache_line) / 2)
+	{
+		cache_cx = v_x;
+		cache_cz = v_z;
+		for (u32 z = 0; z < dm_cache_line; ++z)
+			for (u32 x = 0; x < dm_cache_line; ++x)
+				cache_Task(int(x), int(z), cache[z][x]);
+	}
+	else
+	{
+	while (cache_cx != v_x)
+	{
+		if (v_x > cache_cx)
+		{
+			// shift matrix to left
+			cache_cx ++;
+			for (u32 z = 0; z < dm_cache_line; z++)
+			{
+				Slot* S = cache[z][0];
+				for (u32 x = 1; x < dm_cache_line; x++) cache[z][x - 1] = cache[z][x];
+				cache[z][dm_cache_line - 1] = S;
+				cache_Task(dm_cache_line - 1, z, S);
+			}
+			// R_ASSERT	(cache_Validate());
+		}
+		else
+		{
+			// shift matrix to right
+			cache_cx --;
+			for (u32 z = 0; z < dm_cache_line; z++)
+			{
+				Slot* S = cache[z][dm_cache_line - 1];
+				for (u32 x = dm_cache_line - 1; x > 0; x--) cache[z][x] = cache[z][x - 1];
+				cache[z][0] = S;
+				cache_Task(0, z, S);
+			}
+			// R_ASSERT	(cache_Validate());
+		}
+	}
+	while (cache_cz != v_z)
+	{
+		if (v_z > cache_cz)
+		{
+			// shift matrix down a bit
+			cache_cz ++;
+			for (u32 x = 0; x < dm_cache_line; x++)
+			{
+				Slot* S = cache[dm_cache_line - 1][x];
+				for (u32 z = dm_cache_line - 1; z > 0; z--) cache[z][x] = cache[z - 1][x];
+				cache[0][x] = S;
+				cache_Task(x, 0, S);
+			}
+			// R_ASSERT	(cache_Validate());
+		}
+		else
+		{
+			// shift matrix up
+			cache_cz --;
+			for (u32 x = 0; x < dm_cache_line; x++)
+			{
+				Slot* S = cache[0][x];
+				for (u32 z = 1; z < dm_cache_line; z++) cache[z - 1][x] = cache[z][x];
+				cache[dm_cache_line - 1][x] = S;
+				cache_Task(x, dm_cache_line - 1, S);
+			}
+			// R_ASSERT	(cache_Validate());
+		}
+	}
+	}
+
+	// Task performer
+#ifndef _EDITOR
+	// Parallelize large decompression backlogs (level load, teleport, radius/density change)
+	// across TBB workers with thread-local xrXRC colliders to eliminate 150-600ms grass hitches.
+	if (cache_task.size() > 32)
+	{
+		const u64 t_start = CPU::QPC();
+		const u32 total = cache_task.size();
+		Slot** tasks = cache_task.begin();
+		const s64 view_sx = s64(v_x);
+		const s64 view_sz = s64(v_z);
+		std::sort(tasks, tasks + total,
+			[view_sx, view_sz](const Slot* a, const Slot* b)
+			{
+				const s64 adx = s64(a->sx) - view_sx;
+				const s64 adz = s64(a->sz) - view_sz;
+				const s64 bdx = s64(b->sx) - view_sx;
+				const s64 bdz = s64(b->sz) - view_sz;
+				return (adx * adx + adz * adz) < (bdx * bdx + bdz * bdz);
+			});
+		tbb::parallel_for(tbb::blocked_range<u32>(0, total, 4),
+			[this, tasks](const tbb::blocked_range<u32>& r)
+			{
+				xrXRC local_xrc;
+				for (u32 i = r.begin(); i < r.end(); ++i)
+					cache_Decompress(tasks[i], local_xrc, true, true);
+			});
+#if defined(USE_DX11) || defined(USE_DX12)
+		if (hw_instancing && m_gpu_resident_enabled)
+		{
+			for (u32 i = 0; i < total; ++i)
+			{
+				Slot* S = tasks[i];
+				if (!S->empty && S->type == stReady)
+					gpu_SlotUploadDecompressed(*S);
+			}
+		}
+#endif
+		if (total > 1024)
+			Msg("* [DETAILS] %u slots decompressed in parallel in %.1f ms", total,
+				double(CPU::QPC() - t_start) * 1000.0 / double(CPU::qpc_freq));
+		cache_task.clear();
+	}
+	else
+#endif
+	if(ps_r2_ls_flags_ext.test(R2FLAGEXT_FAST_DETAILS_UPDATE))
+	{
+		while (!cache_task.empty())
+		{
+			// Decompress and remove task
+			cache_Decompress(cache_task.back());
+			cache_task.pop_back();
+		}
+	}
+	else
+	{
+		BOOL bFullUnpack = FALSE;
+		if (cache_task.size() == dm_cache_size)
+		{
+			limit = dm_cache_size;
+			bFullUnpack = TRUE;
+		}
+
+		for (int iteration = 0; cache_task.size() && (iteration < limit); iteration++)
+		{
+			u32 best_id = 0;
+			float best_dist = flt_max;
+
+			if (bFullUnpack)
+			{
+				best_id = cache_task.size() - 1;
+			}
+			else
+			{
+				for (u32 entry = 0; entry < cache_task.size(); entry++)
+				{
+					// Gain access to data
+					Slot* S = cache_task[entry];
+					VERIFY(stPending == S->type);
+
+					// Estimate
+					Fvector C;
+					S->vis.box.getcenter(C);
+					float D = view.distance_to_sqr(C);
+
+					// Select
+					if (D < best_dist)
+					{
+						best_dist = D;
+						best_id = entry;
+					}
+				}
+			}
+
+			// Decompress and remove task
+			cache_Decompress(cache_task[best_id]);
+			cache_task.erase(best_id);
+		}
+	}
+
+#if defined(USE_DX11) || defined(USE_DX12)
+	if (hw_instancing && m_gpu_resident_enabled && m_gpu_pool_had_skipped.load(std::memory_order_acquire))
+		gpu_RefillSkippedSlots(view);
+#endif
+
+	if (bNeedMegaUpdate)
+	{
+		m_need_mega_update = false;
+		for (u32 _mz1 = 0; _mz1 < dm_cache1_line; _mz1++)
+		{
+			for (u32 _mx1 = 0; _mx1 < dm_cache1_line; _mx1++)
+			{
+				CacheSlot1& MS = cache_level1[_mz1][_mx1];
+				MS.empty = TRUE;
+				MS.vis.clear();
+				for (int _i = 0; _i < dm_cache1_count * dm_cache1_count; _i++)
+				{
+					Slot* PS = *MS.slots[_i];
+					Slot& S = *PS;
+					MS.vis.box.merge(S.vis.box);
+					if (!S.empty) MS.empty = FALSE;
+				}
+				MS.vis.box.getsphere(MS.vis.sphere.P, MS.vis.sphere.R);
+			}
+		}
+	}
+}
+
+DetailSlot& CDetailManager::QueryDB(int sx, int sz)
+{
+	int db_x = sx + dtH.offs_x;
+	int db_z = sz + dtH.offs_z;
+	if ((db_x >= 0) && (db_x < int(dtH.size_x)) && (db_z >= 0) && (db_z < int(dtH.size_z)))
+	{
+		u32 linear_id = db_z * dtH.size_x + db_x;
+		return dtSlots[linear_id];
+	}
+	else
+	{
+		// Empty slot
+		DS_empty.w_id(0, DetailSlot::ID_Empty);
+		DS_empty.w_id(1, DetailSlot::ID_Empty);
+		DS_empty.w_id(2, DetailSlot::ID_Empty);
+		DS_empty.w_id(3, DetailSlot::ID_Empty);
+		return DS_empty;
+	}
+}

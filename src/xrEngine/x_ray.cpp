@@ -1,0 +1,2480 @@
+//-----------------------------------------------------------------------------
+// File: x_ray.cpp
+//
+// Programmers:
+// Oles - Oles Shishkovtsov
+// AlexMX - Alexander Maksimchuk
+//-----------------------------------------------------------------------------
+#include "stdafx.h"
+#include "igame_level.h"
+#include "igame_persistent.h"
+
+#include "dedicated_server_only.h"
+#include "no_single.h"
+#include "../xrNetServer/NET_AuthCheck.h"
+
+#include "xr_input.h"
+#include "xr_ioconsole.h"
+#include "x_ray.h"
+#include "std_classes.h"
+#include "GameFont.h"
+#include "resource.h"
+#include "LightAnimLibrary.h"
+#include "../xrcdb/ispatial.h"
+#include "Text_Console.h"
+#include <process.h>
+#include <locale.h>
+#include <atomic>
+
+#include <unicode\unistr.h>
+#include <unicode\ucnv.h>
+#include <discord\discord.h>
+#include "../xrCore/profiler.h"
+
+#include "xrSash.h"
+#include "MonitorList.h"
+#include "renderdoc_integration.h"
+
+extern "C" void XR_EARLY_INIT();
+
+//#include "securom_api.h"
+
+
+//---------------------------------------------------------------------
+#define XRAY_MONOLITH_VERSION "X-Ray Monolith v1.5.3"
+#ifndef NEXTRAY_ENGINE_VERSION
+#define NEXTRAY_ENGINE_VERSION "v1.0.9"
+#endif
+ENGINE_API CInifile* pGameIni = NULL;
+BOOL g_bIntroFinished = FALSE;
+extern void Intro(void* fn);
+extern void Intro_DSHOW(void* fn);
+extern int PASCAL IntroDSHOW_wnd(HINSTANCE hInstC, HINSTANCE hInstP, LPSTR lpCmdLine, int nCmdShow);
+//int max_load_stage = 0;
+
+// computing build id
+XRCORE_API LPCSTR build_date;
+XRCORE_API u32 build_id;
+
+#ifdef MASTER_GOLD
+# define NO_MULTI_INSTANCES
+#endif // #ifdef MASTER_GOLD
+
+
+//Discord
+discord::Core* discord_core{};
+discord::Activity discordPresence{};
+static int64_t StartTime;
+bool use_discord = true;
+#pragma comment(lib, "discord_game_sdk.lib")
+rpc_info discord_gameinfo;
+rpc_strings discord_strings;
+float discord_update_rate = .5f;
+
+//UTF-8 (ICU)
+#pragma comment(lib, "icuuc.lib")
+//#pragma comment(lib, "sicuuc.lib")
+//#pragma comment(lib, "sicudt.lib")
+
+//Reshade
+#pragma comment(lib, "reshadecompat.lib")
+bool use_reshade = false;
+extern bool init_reshade();
+extern void unregister_reshade();
+extern void GetMonitorResolution(u32& horizontal, u32& vertical);
+extern void GetMonitorPosition(int& x, int& y);
+
+//ImGui
+#pragma comment(lib, "imgui.lib")
+
+static LPSTR month_id[12] =
+{
+	"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+};
+
+static int days_in_month[12] =
+{
+	31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+};
+
+static int start_day = 31; // 31
+static int start_month = 1; // January
+static int start_year = 1999; // 1999
+
+// binary hash, mainly for copy-protection
+
+#ifndef DEDICATED_SERVER
+
+#include <ctype.h>
+
+#define DEFAULT_MODULE_HASH "3CAABCFCFF6F3A810019C6A72180F166"
+static char szEngineHash[33] = DEFAULT_MODULE_HASH;
+
+#endif // DEDICATED_SERVER
+
+void compute_build_id()
+{
+	PROF_EVENT("compute_build_id");
+	build_date = __DATE__;
+
+	int days;
+	int months = 0;
+	int years;
+	string16 month;
+	string256 buffer;
+	xr_strcpy(buffer, __DATE__);
+	sscanf(buffer, "%s %d %d", month, &days, &years);
+
+	for (int i = 0; i < 12; i++)
+	{
+		if (_stricmp(month_id[i], month))
+			continue;
+
+		months = i;
+		break;
+	}
+
+	build_id = (years - start_year) * 365 + days - start_day;
+
+	for (int i = 0; i < months; ++i)
+		build_id += days_in_month[i];
+
+	for (int i = 0; i < start_month - 1; ++i)
+		build_id -= days_in_month[i];
+}
+
+//---------------------------------------------------------------------
+// 2446363
+// umbt@ukr.net
+//////////////////////////////////////////////////////////////////////////
+struct _SoundProcessor : public pureFrame
+{
+	virtual void _BCL OnFrame()
+	{
+		//Msg ("------------- sound: %d [%3.2f,%3.2f,%3.2f]",u32(Device.dwFrame),VPUSH(Device.vCameraPosition));
+		Device.Statistic->Sound.Begin();
+
+		// Sound information must be played from main view, not active render view
+		Fvector p, d, t;
+		Fmatrix c;
+		c.invert(Device.matrices[0].mView);
+		c.transform(p.set(0,0,0));
+		c.transform_dir(d.set(0,0,1));
+		c.transform_dir(t.set(0,1,0));
+
+		::Sound->update(p, d, t);
+		Device.Statistic->Sound.End();
+	}
+} SoundProcessor;
+
+//////////////////////////////////////////////////////////////////////////
+// global variables
+ENGINE_API CApplication* pApp = NULL;
+static HWND logoWindow = NULL;
+
+int doLauncher();
+void doBenchmark(LPCSTR name);
+ENGINE_API bool g_bBenchmark = false;
+string512 g_sBenchmarkName;
+
+
+ENGINE_API string512 g_sLaunchOnExit_params;
+ENGINE_API string512 g_sLaunchOnExit_app;
+ENGINE_API string_path g_sLaunchWorkingFolder;
+// -------------------------------------------
+// startup point
+void InitEngine()
+{
+	PROF_EVENT("InitEngine");
+	DevicePtr = &Device;
+
+	Engine.Initialize();
+	while (!g_bIntroFinished) Sleep(100);
+	Device.Initialize();
+}
+
+struct path_excluder_predicate
+{
+	explicit path_excluder_predicate(xr_auth_strings_t const* ignore) :
+		m_ignore(ignore)
+	{
+	}
+
+	bool xr_stdcall is_allow_include(LPCSTR path)
+	{
+		if (!m_ignore)
+			return true;
+
+		return allow_to_include_path(*m_ignore, path);
+	}
+
+	xr_auth_strings_t const* m_ignore;
+};
+
+extern float g_fTimeFactor;
+
+PROTECT_API void InitSettings()
+{
+	PROF_EVENT("InitSettings");
+	string_path fname;
+	FS.update_path(fname, "$game_config$", "system.ltx");
+#ifdef DEBUG
+    Msg("Updated path to system.ltx is %s", fname);
+#endif // #ifdef DEBUG
+	pSettings = xr_new<CInifile>(fname, TRUE);
+	CHECK_OR_EXIT(0 != pSettings->section_count(),
+	              make_string("Cannot find file %s.\nReinstalling application may fix this problem.", fname));
+
+	xr_auth_strings_t tmp_ignore_pathes;
+	xr_auth_strings_t tmp_check_pathes;
+	fill_auth_check_params(tmp_ignore_pathes, tmp_check_pathes);
+
+	path_excluder_predicate tmp_excluder(&tmp_ignore_pathes);
+	CInifile::allow_include_func_t tmp_functor;
+	tmp_functor.bind(&tmp_excluder, &path_excluder_predicate::is_allow_include);
+	pSettingsAuth = xr_new<CInifile>(
+		fname,
+		TRUE,
+		TRUE,
+		FALSE,
+		0,
+		tmp_functor
+	);
+
+	FS.update_path(fname, "$game_config$", "game.ltx");
+	pGameIni = xr_new<CInifile>(fname, TRUE);
+	CHECK_OR_EXIT(0 != pGameIni->section_count(),
+	              make_string("Cannot find file %s.\nReinstalling application may fix this problem.", fname));
+
+	g_fTimeFactor = pSettings->r_float("alife", "time_factor");
+}
+
+PROTECT_API void InitConsole()
+{
+	////SECUROM_MARKER_SECURITY_ON(5)
+
+#ifdef DEDICATED_SERVER
+    {
+        Console = xr_new<CTextConsole>();
+    }
+#else
+	// else
+	{
+		Console = xr_new<CConsole>();
+	}
+#endif
+	Console->Initialize();
+
+	xr_strcpy(Console->ConfigFile, "user.ltx");
+	if (Core.ParamsData.test(ECoreParams::ltx))
+	{
+		if (LPCSTR pLtx = strstr(Core.Params, "-ltx "))
+		{
+			string64 c_name = {};
+			if (1 == sscanf(pLtx + 5, "%63[^ ]", c_name) && c_name[0])
+				xr_strcpy(Console->ConfigFile, c_name);
+		}
+	}
+
+	////SECUROM_MARKER_SECURITY_OFF(5)
+}
+
+PROTECT_API void InitInput()
+{
+	PROF_EVENT("InitInput");
+	BOOL bCaptureInput = FALSE;
+
+	pInput = xr_new<CInput>(bCaptureInput);
+}
+
+void destroyInput()
+{
+	xr_delete(pInput);
+}
+
+PROTECT_API void InitSound1()
+{
+	CSound_manager_interface::_create(0);
+}
+
+PROTECT_API void InitSound2()
+{
+	CSound_manager_interface::_create(1);
+}
+
+void destroySound()
+{
+	CSound_manager_interface::_destroy();
+}
+
+void destroySettings()
+{
+	auto s = const_cast<CInifile**>(&pSettings);
+	xr_delete(*s);
+	auto sa = const_cast<CInifile**>(&pSettingsAuth);
+	xr_delete(*sa);
+	xr_delete(pGameIni);
+}
+
+void destroyConsole()
+{
+	Console->Execute("cfg_save");
+	Console->Destroy();
+	xr_delete(Console);
+}
+
+void destroyEngine()
+{
+	Device.Destroy();
+
+	// This should prevent empty log file in some cases
+	xrLogger::FlushLog();
+
+	Engine.Destroy();
+	DevicePtr = nullptr;
+}
+
+extern int psEngineCfgVer;
+extern int psEngineCfgVerR5;
+static constexpr int CURRENT_ENGINE_CFG_VER = 18;
+static constexpr int CURRENT_ENGINE_CFG_VER_R5 = 1;
+
+static void migrateCvar(LPCSTR name, LPCSTR value)
+{
+	if (!Console || Console->Commands.find(name) == Console->Commands.end())
+		return;
+	string256 cmd;
+	xr_sprintf(cmd, sizeof(cmd), "%s %s", name, value);
+	Console->Execute(cmd);
+}
+
+static void migrateUserConfig()
+{
+	if (!Console)
+		return;
+
+	if (psEngineCfgVer < CURRENT_ENGINE_CFG_VER)
+	{
+		const int oldVer = psEngineCfgVer;
+
+		if (psEngineCfgVer < 1)
+		{
+			// v1: LuaJIT GC64 hysteresis + time-budgeted parallel GC defaults.
+			migrateCvar("lua_parallel_gc_trigger_mb", "16");
+			migrateCvar("lua_parallel_gc_budget_us", "1500");
+			psEngineCfgVer = 1;
+		}
+
+		if (psEngineCfgVer < 2)
+		{
+			// v2: Raise 64-bit GC64 hysteresis window to 96 MB to reduce GCSatomic pause frequency
+			// in heavily modded installs.
+			migrateCvar("lua_parallel_gc_trigger_mb", "96");
+			psEngineCfgVer = 2;
+		}
+
+		if (psEngineCfgVer < 3)
+		{
+			// v3: Keep grass visible inside True PIP scopes by default (fixes old PIP menu default of 1).
+			migrateCvar("r__svp_skip_grass", "0");
+			psEngineCfgVer = 3;
+		}
+
+		if (psEngineCfgVer < 4)
+		{
+			// v4: Lower XeGTAO default intensity from 1.20 to 0.65 (never clobber user/modpack r2_sun_lumscale).
+			migrateCvar("r4_native_gtao_intensity", "0.65");
+			psEngineCfgVer = 4;
+		}
+
+		if (psEngineCfgVer < 5)
+		{
+			// v5: Restore grounded XeGTAO foliage/world contrast (1.0).
+			migrateCvar("r4_native_gtao_intensity", "1.0");
+			psEngineCfgVer = 5;
+		}
+
+		if (psEngineCfgVer < 6)
+		{
+			psEngineCfgVer = 6;
+		}
+
+		if (psEngineCfgVer < 7)
+		{
+			// v7: Raise enemy usefulness Lua cache window from 200ms to 1000ms (with 3000ms NPC-vs-NPC TTL)
+			// to cut combat Lua callback overhead.
+			migrateCvar("g_enemy_manager_useful_cache_time", "1000");
+			psEngineCfgVer = 7;
+		}
+
+		if (psEngineCfgVer < 10)
+		{
+			psEngineCfgVer = 10;
+		}
+
+		if (psEngineCfgVer < 11)
+		{
+			// v11: Recover users on Enhanced Shaders / Atmospherics / G.A.M.M.A. whose r2_sun_lumscale
+			// was inadvertently forced down to 1.0 by the legacy v4 migration.
+			if (oldVer >= 4 && Console->Commands.find("r2_sun_lumscale") != Console->Commands.end() &&
+				Console->Commands.find("r2_tonemap_middlegray") != Console->Commands.end())
+			{
+				float mn = 0.f, mx = 0.f;
+				const float curLum = Console->GetFloat("r2_sun_lumscale", mn, mx);
+				const float curMg  = Console->GetFloat("r2_tonemap_middlegray", mn, mx);
+				if (fabsf(curLum - 1.0f) < 0.01f && curMg >= 1.5f)
+				{
+					migrateCvar("r2_sun_lumscale", "2.4");
+					Msg("* [ConfigMigration] Restored r2_sun_lumscale -> 2.4 for shader-pack lighting (middlegray=%.2f).", curMg);
+				}
+			}
+			psEngineCfgVer = 11;
+		}
+		if (psEngineCfgVer < 12)
+		{
+			// v12: Legacy DX12 migration slot (r5_mesh_zprepass removed).
+			psEngineCfgVer = 12;
+		}
+
+		if (psEngineCfgVer < 13)
+		{
+			// v13: Legacy DX12 migration slot.
+			psEngineCfgVer = 13;
+		}
+
+		if (psEngineCfgVer < 14)
+		{
+			// v14: Scope image keeps the same brightness at every zoom (12 and 13 are used by the DX12 build).
+			migrateCvar("r__svp_twilight", "0");
+			psEngineCfgVer = 14;
+		}
+
+		if (psEngineCfgVer < 15)
+		{
+			// v15: Puddles barely showed at the old default of 1.0. Keep any other value the user picked.
+			float mn = 0.f, mx = 0.f;
+			if (Console->Commands.find("r4_puddle_level_scale") != Console->Commands.end() &&
+				fsimilar(Console->GetFloat("r4_puddle_level_scale", mn, mx), 1.0f))
+				migrateCvar("r4_puddle_level_scale", "1.2");
+			psEngineCfgVer = 15;
+		}
+
+		if (psEngineCfgVer < 16)
+		{
+			// v16: Contact shadow length values > 1.5 (such as old 3.0) caused over-extended shadows and HUD artifacts.
+			float mn = 0.f, mx = 0.f;
+			if (Console->Commands.find("r4_native_contact_shadows_len") != Console->Commands.end() &&
+				Console->GetFloat("r4_native_contact_shadows_len", mn, mx) > 1.5f)
+				migrateCvar("r4_native_contact_shadows_len", "1.0");
+			psEngineCfgVer = 16;
+		}
+
+		if (psEngineCfgVer < 17)
+		{
+			// v17: DX12-specific migrations moved to engine_cfg_ver_r5 so DX11 launches never skip DX12 migrations.
+			psEngineCfgVer = 17;
+		}
+
+		if (psEngineCfgVer < 18)
+		{
+			// v18: Enable stalkers running to cover under fire and fixed dynamic-object blood decals;
+			// recover g_enemy_manager_useful_cache_time from 200ms if legacy script migration reverted it.
+			migrateCvar("ai_move_to_cover_run", "1");
+			migrateCvar("r__blood_decals_on_objects", "1");
+			int mn = 0, mx = 0;
+			if (Console->Commands.find("g_enemy_manager_useful_cache_time") != Console->Commands.end() &&
+				Console->GetInteger("g_enemy_manager_useful_cache_time", mn, mx) == 200)
+				migrateCvar("g_enemy_manager_useful_cache_time", "1000");
+			psEngineCfgVer = 18;
+		}
+
+		Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);
+	}
+
+	// Renderer-specific DX12 migration tracked separately via engine_cfg_ver_r5 so sharing user.ltx
+	// between DX11 and DX12 never advances past DX12 migrations while running DX11.
+	if (psEngineCfgVerR5 < CURRENT_ENGINE_CFG_VER_R5 &&
+		Console->Commands.find("r5_dxr_dyn_lights") != Console->Commands.end() &&
+		Console->Commands.find("r5_dxr_dynamic_tlas") != Console->Commands.end())
+	{
+		const int oldR5Ver = psEngineCfgVerR5;
+		if (psEngineCfgVerR5 < 1)
+		{
+			// r5 v1: Enable Phase 3 temporally stabilized dynamic light RT + dynamic TLAS defaults on DX12.
+			migrateCvar("r5_dxr_dyn_lights", "1");
+			migrateCvar("r5_dxr_dynamic_tlas", "1");
+			psEngineCfgVerR5 = 1;
+		}
+		Msg("* [ConfigMigration] Migrated %s DX12 config v%d -> v%d", Console->ConfigFile, oldR5Ver, psEngineCfgVerR5);
+	}
+}
+
+void execUserScript()
+{
+	Console->Execute("default_controls");
+	Console->ExecuteScript(Console->ConfigFile);
+	migrateUserConfig();
+	if (strstr(Core.Params, "-gpu_markers")) Console->Execute("r__gpu_markers 1");
+	if (strstr(Core.Params, "-shader_debug")) Console->Execute("r__shader_debug 1");
+	if (Console->GetBool("dump_cvar_enable"))
+		Console->Execute("dump_cvar");
+}
+
+void slowdownthread(void*)
+{
+	PROF_EVENT(PROF_CAT(Debug));
+
+	// Sleep (30*1000);
+	for (;;)
+	{
+		if (Device.Statistic->fFPS < 30) Sleep(1);
+		if (0 == pSettings) return;
+		if (0 == Console) return;
+		if (0 == pInput) return;
+		if (0 == pApp) return;
+	}
+}
+
+void CheckPrivilegySlowdown()
+{
+#ifdef DEBUG
+    if (Core.ParamsData.test(ECoreParams::slowdown))
+    {
+        thread_spawn(slowdownthread, "slowdown", 0, 0);
+    }
+    if (Core.ParamsData.test(ECoreParams::slowdown2x))
+    {
+        thread_spawn(slowdownthread, "slowdown", 0, 0);
+        thread_spawn(slowdownthread, "slowdown", 0, 0);
+    }
+#endif // DEBUG
+}
+
+LPCSTR xr_ToUTF8(LPCSTR input, int max_length)
+{
+	if (!input || !input[0] || max_length <= 0)
+		return "";
+
+	const size_t in_len = strlen(input);
+	UErrorCode errorCode = U_ZERO_ERROR;
+	UConverter* conv_from = ucnv_open("cp1251", &errorCode);
+	if (U_FAILURE(errorCode) || !conv_from)
+	{
+		if (conv_from)
+			ucnv_close(conv_from);
+		Msg("[Discord RPC] Error creating cp1251 UConverter! (%d)", static_cast<int>(errorCode));
+		return input;
+	}
+
+	xr_vector<UChar> converted(in_len * 2 + 1);
+	int32_t conv_len = ucnv_toUChars(conv_from, converted.data(), static_cast<int32_t>(converted.size()), input, static_cast<int32_t>(in_len), &errorCode);
+	ucnv_close(conv_from);
+	if (U_FAILURE(errorCode) || conv_len <= 0)
+	{
+		Msg("[Discord RPC] Failed to convert string to UChars! (%d)", static_cast<int>(errorCode));
+		return input;
+	}
+
+	converted.resize(static_cast<size_t>(conv_len));
+
+	// needs to be static so the data buffer is still valid after this function returns
+	static xr_string g;
+	g.clear();
+	g.resize(converted.size() * 4 + 1);
+
+	errorCode = U_ZERO_ERROR;
+	UConverter* conv_u8 = ucnv_open("UTF-8", &errorCode);
+	if (U_FAILURE(errorCode) || !conv_u8)
+	{
+		if (conv_u8)
+			ucnv_close(conv_u8);
+		Msg("[Discord RPC] Error creating UTF-8 UConverter! (%d)", static_cast<int>(errorCode));
+		return input;
+	}
+
+	int32_t u8_len = ucnv_fromUChars(conv_u8, &g[0], static_cast<int32_t>(g.size()), converted.data(), static_cast<int32_t>(converted.size()), &errorCode);
+	ucnv_close(conv_u8);
+	if (U_FAILURE(errorCode) || u8_len < 0)
+	{
+		Msg("[Discord RPC] Failed to convert string to UTF-8! (%d)", static_cast<int>(errorCode));
+		return input;
+	}
+
+	int32_t cut = _min(u8_len, static_cast<int32_t>(max_length));
+	// Never slice mid-UTF-8 multibyte sequence: back up over trailing continuation bytes (10xxxxxx).
+	if (cut < u8_len)
+	{
+		while (cut > 0 && (static_cast<unsigned char>(g[cut]) & 0xC0u) == 0x80u)
+			--cut;
+	}
+	g.resize(static_cast<size_t>(cut));
+
+	return g.c_str();
+}
+
+//Discord Rich Presence - Rezy ------------------------------------------------
+
+struct SDiscordSnapshot
+{
+	bool mainmenu = false;
+	bool loadscreen = false;
+	bool ingame = false;
+	bool ironman = false;
+	bool godmode = false;
+	int possessed_lives = 0;
+	int health = 0;
+	int lives_left = 0;
+	int level_icon_index = 0;
+	char task_name[128] = {};
+	char faction_name[128] = {};
+	char rank_name[128] = {};
+	char reputation[128] = {};
+	char level_name[128] = {};
+	char gamemode[128] = {};
+	char currenttime[128] = {};
+	char faction[128] = {};
+	char level[128] = {};
+	bool has_currenttime = false;
+	bool has_faction = false;
+	bool has_level = false;
+	rpc_strings strings = {};
+};
+
+static xrCriticalSection g_discord_snapshot_cs;
+static SDiscordSnapshot g_discord_snapshot;
+static std::atomic<bool> g_discord_request_ex_update{ false };
+
+static void copy_cstr_safe(char* dst, size_t dstSize, LPCSTR src)
+{
+	if (src)
+		strncpy_s(dst, dstSize, src, _TRUNCATE);
+	else
+		dst[0] = '\0';
+}
+
+void SnapshotDiscordState(bool force)
+{
+	if (g_discord_request_ex_update.exchange(false, std::memory_order_acq_rel))
+		discord_gameinfo.ex_update = true;
+
+	if (!force && (!use_discord || !psDeviceFlags2.test(rsDiscord)))
+		return;
+
+	SDiscordSnapshot next;
+	next.mainmenu = discord_gameinfo.mainmenu;
+	next.loadscreen = discord_gameinfo.loadscreen;
+	next.ingame = discord_gameinfo.ingame;
+	next.ironman = discord_gameinfo.ironman;
+	next.godmode = discord_gameinfo.godmode;
+	next.possessed_lives = discord_gameinfo.possessed_lives;
+	next.health = discord_gameinfo.health;
+	next.lives_left = discord_gameinfo.lives_left;
+	next.level_icon_index = discord_gameinfo.level_icon_index;
+	copy_cstr_safe(next.task_name, sizeof(next.task_name), discord_gameinfo.task_name);
+	copy_cstr_safe(next.faction_name, sizeof(next.faction_name), discord_gameinfo.faction_name);
+	copy_cstr_safe(next.rank_name, sizeof(next.rank_name), discord_gameinfo.rank_name);
+	copy_cstr_safe(next.reputation, sizeof(next.reputation), discord_gameinfo.reputation);
+	copy_cstr_safe(next.level_name, sizeof(next.level_name), discord_gameinfo.level_name);
+	copy_cstr_safe(next.gamemode, sizeof(next.gamemode), discord_gameinfo.gamemode);
+	next.has_currenttime = (discord_gameinfo.currenttime != nullptr);
+	next.has_faction = (discord_gameinfo.faction != nullptr);
+	next.has_level = (discord_gameinfo.level != nullptr);
+	copy_cstr_safe(next.currenttime, sizeof(next.currenttime), discord_gameinfo.currenttime);
+	copy_cstr_safe(next.faction, sizeof(next.faction), discord_gameinfo.faction);
+	copy_cstr_safe(next.level, sizeof(next.level), discord_gameinfo.level);
+	CopyMemory(&next.strings, &discord_strings, sizeof(next.strings));
+	next.strings.loading[sizeof(next.strings.loading) - 1] = '\0';
+	next.strings.mainmenu[sizeof(next.strings.mainmenu) - 1] = '\0';
+	next.strings.paused[sizeof(next.strings.paused) - 1] = '\0';
+	next.strings.health[sizeof(next.strings.health) - 1] = '\0';
+	next.strings.livesleft[sizeof(next.strings.livesleft) - 1] = '\0';
+	next.strings.dead[sizeof(next.strings.dead) - 1] = '\0';
+	next.strings.livesleftsingle[sizeof(next.strings.livesleftsingle) - 1] = '\0';
+	next.strings.livespossessed[sizeof(next.strings.livespossessed) - 1] = '\0';
+	next.strings.livespossessedsingle[sizeof(next.strings.livespossessedsingle) - 1] = '\0';
+	next.strings.godmode[sizeof(next.strings.godmode) - 1] = '\0';
+
+	xrCriticalSectionGuard guard(&g_discord_snapshot_cs);
+	g_discord_snapshot = next;
+}
+
+void DiscordLog(discord::LogLevel level, std::string message)
+{
+	Msg("[Discord RPC]: %s", message.c_str());
+}
+
+void updateDiscordPresence()
+{
+	PROF_EVENT(PROF_CAT(Network));
+
+	if (!use_discord || !discord_core)
+		return;
+
+	SDiscordSnapshot snap;
+	{
+		xrCriticalSectionGuard guard(&g_discord_snapshot_cs);
+		snap = g_discord_snapshot;
+	}
+
+	char details_buffer[128] = {};
+	char state_buffer[128] = {};
+
+	// Main Menu
+	if (snap.mainmenu)
+	{
+		snprintf(state_buffer, sizeof(state_buffer), "%s", snap.strings.mainmenu);
+		discordPresence.GetAssets().SetLargeImage("gamelogo");
+		discordPresence.GetAssets().SetLargeText("");
+		discordPresence.GetAssets().SetSmallImage("");
+		discordPresence.GetAssets().SetSmallText("");
+			
+		// Pause Menu
+		if (snap.ingame)
+			snprintf(state_buffer, sizeof(state_buffer), "%s", snap.strings.paused);
+		else
+			discordPresence.SetDetails("");
+	}	
+
+	// Loading
+	else if (snap.loadscreen)
+	{
+		snprintf(state_buffer, sizeof(state_buffer), "%s", snap.strings.loading);
+		discordPresence.SetDetails("");
+		discordPresence.GetAssets().SetLargeImage("gamelogo");
+		discordPresence.GetAssets().SetLargeText("");
+		discordPresence.GetAssets().SetSmallImage("");
+		discordPresence.GetAssets().SetSmallText("");
+		g_discord_request_ex_update.store(true, std::memory_order_release);
+	}
+
+	// In Game
+	else if (snap.ingame)
+	{
+		// Time + Level Name
+		char levelname_time[128] = {};
+		if (snap.level_name[0] && snap.has_currenttime)
+		{
+			snprintf(levelname_time, sizeof(levelname_time), "%s | %s", snap.level_name, snap.currenttime);
+			discordPresence.GetAssets().SetLargeText(levelname_time);
+		}
+		else if (snap.level_name[0])
+		{
+			snprintf(levelname_time, sizeof(levelname_time), "%s", snap.level_name);
+			discordPresence.GetAssets().SetLargeText(levelname_time);
+		}
+		else
+			g_discord_request_ex_update.store(true, std::memory_order_release);
+
+		//Faction, Rank, Rep
+		if (snap.has_faction && snap.faction_name[0])
+		{
+			discordPresence.GetAssets().SetSmallImage(snap.faction);
+			char rank_faction_rep[128] = {};
+			if (snap.rank_name[0] && snap.reputation[0])
+				snprintf(rank_faction_rep, sizeof(rank_faction_rep), "%s | %s", snap.rank_name, snap.reputation);
+			else
+				snprintf(rank_faction_rep, sizeof(rank_faction_rep), "%s", snap.faction_name);
+			discordPresence.GetAssets().SetSmallText(rank_faction_rep);
+		}
+
+		// GameMode + Active Task
+		if (snap.gamemode[0])
+		{
+			if (snap.task_name[0])
+				snprintf(details_buffer, sizeof(details_buffer), "%s | %s", snap.gamemode, snap.task_name);
+			else
+				snprintf(details_buffer, sizeof(details_buffer), "%s", snap.gamemode);
+			discordPresence.SetDetails(details_buffer);
+		}
+
+		// God Mode
+		if (snap.godmode)
+			snprintf(state_buffer, sizeof(state_buffer), "%s", snap.strings.godmode);
+
+		// Health
+		else if (snap.health)
+		{
+			// Iron Man
+			if (snap.ironman && snap.lives_left)
+			{
+				if (snap.lives_left == 0 || snap.lives_left > 1)
+					snprintf(state_buffer, sizeof(state_buffer), "%s: %i | %i %s", snap.strings.health, snap.health,
+					        snap.lives_left, snap.strings.livesleft);
+				else
+					snprintf(state_buffer, sizeof(state_buffer), "%s: %i | %i %s", snap.strings.health, snap.health,
+					        snap.lives_left, snap.strings.livesleftsingle);
+			}
+
+			// Azazel
+			else if (snap.possessed_lives)
+			{
+				if (snap.possessed_lives == 0 || snap.possessed_lives > 1)
+					snprintf(state_buffer, sizeof(state_buffer), "%s: %i | %i %s", snap.strings.health, snap.health,
+					        snap.possessed_lives, snap.strings.livespossessed);
+				else
+					snprintf(state_buffer, sizeof(state_buffer), "%s: %i | %i %s", snap.strings.health, snap.health,
+					        snap.possessed_lives, snap.strings.livespossessedsingle);
+			}
+
+			// No Iron Man or Azazel
+			else
+				snprintf(state_buffer, sizeof(state_buffer), "%s: %i", snap.strings.health, snap.health);
+
+			discordPresence.SetState(state_buffer);
+		}
+		else
+		{
+			// Iron Man
+			if (snap.ironman && snap.lives_left)
+			{
+				int real_lives = snap.lives_left - 1;
+				if (real_lives == 0 || real_lives > 1)
+					snprintf(state_buffer, sizeof(state_buffer), "%s | %i %s", snap.strings.dead, real_lives, snap.strings.livesleft);
+				else
+					snprintf(state_buffer, sizeof(state_buffer), "%s | %i %s", snap.strings.dead, real_lives,
+						snap.strings.livesleftsingle);
+			}
+
+
+			// Azazel
+			else if (snap.possessed_lives)
+			{
+				if (snap.possessed_lives == 0 || snap.possessed_lives > 1)
+					snprintf(state_buffer, sizeof(state_buffer), "%s | %i %s", snap.strings.dead, snap.possessed_lives,
+						snap.strings.livespossessed);
+				else
+					snprintf(state_buffer, sizeof(state_buffer), "%s | %i %s", snap.strings.dead, snap.possessed_lives,
+						snap.strings.livespossessedsingle);
+			}
+
+			// No Iron Man or Azazel
+			else
+				snprintf(state_buffer, sizeof(state_buffer), "%s", snap.strings.dead);
+
+			discordPresence.SetState(state_buffer);
+		}
+
+		// Level Icon
+		if (snap.has_level && snap.level_icon_index)
+		{
+			char icon_buffer[32];
+			snprintf(icon_buffer, sizeof(icon_buffer), "%s_%i", snap.level, snap.level_icon_index);
+			discordPresence.GetAssets().SetLargeImage(icon_buffer);
+		}
+	}
+
+	discordPresence.SetState(state_buffer);
+	discord_core->ActivityManager().UpdateActivity(discordPresence, [](discord::Result result) {});
+}
+
+void Init_Discord()
+{
+	auto result = discord::Core::Create(477910171964801060, DiscordCreateFlags_NoRequireDiscord, &discord_core);
+	
+	if (result != discord::Result::Ok)
+	{
+		Msg("[Discord RPC] Failed to create Discord RPC");
+		use_discord = false;
+		return;
+	}
+
+	discord_core->SetLogHook(discord::LogLevel::Error, DiscordLog);
+	Msg("[Discord RPC] Created successfully!");
+
+	//Set up basic RPC
+	StartTime = time(0);
+	discordPresence.SetType(discord::ActivityType::Playing);
+	discordPresence.GetTimestamps().SetStart(StartTime);
+	discordPresence.GetAssets().SetLargeImage("gamelogo");
+	discord_core->ActivityManager().UpdateActivity(discordPresence, [](discord::Result result) {});
+}
+
+void clearDiscordPresence()
+{
+	if (discord_core)
+		discord_core->ActivityManager().ClearActivity([](discord::Result result) {});
+}
+
+void Startup()
+{
+#ifndef DEDICATED_SERVER
+	fill_vid_monitor_list();
+#endif
+
+	InitSound1();
+	Device.PumpStartupMessages();
+	execUserScript();
+	Device.PumpStartupMessages();
+	InitSound2();
+	Device.PumpStartupMessages();
+
+#ifndef DEDICATED_SERVER
+	{
+		LPCSTR p = strstr(Core.Params, "-vid_monitor ");
+		if (p)
+		{
+			p += xr_strlen("-vid_monitor ");
+			while (*p == ' ') ++p;
+			if (*p != '\0')
+			{
+				bool quoted = (*p == '"');
+				if (quoted) ++p;
+				const char* end = quoted ? strchr(p, '"') : strchr(p, ' ');
+				if (!end) end = p + xr_strlen(p);
+
+				string256 name_buf;
+				u32 len = (u32)(end - p);
+				if (len > 0 && len < sizeof(name_buf))
+				{
+					strncpy_s(name_buf, sizeof(name_buf), p, len);
+					name_buf[len] = '\0';
+					vid_monitor_name = name_buf;
+					Msg("* vid_monitor: CLI override -> '%s'", name_buf);
+				}
+				else
+				{
+					Msg("! vid_monitor: CLI flag ignored (malformed value)");
+				}
+			}
+			else
+			{
+				Msg("! vid_monitor: CLI flag ignored (no value)");
+			}
+		}
+	}
+
+	ResetStartupMonitor();
+#endif
+
+	// ...command line for auto start
+	{
+		LPCSTR pStartup = strstr(Core.Params, "-start ");
+		if (pStartup && Core.ParamsData.test(ECoreParams::start)) Console->Execute(pStartup + 1);
+	}
+	{
+		LPCSTR pStartup = strstr(Core.Params, "-load ");
+		if (pStartup && Core.ParamsData.test(ECoreParams::load)) Console->Execute(pStartup + 1);
+	}
+
+	// Initialize APP
+	Device.Create();
+	Device.PumpStartupMessages();
+
+	LALib.OnCreate();
+	pApp = xr_new<CApplication>();
+	g_pGamePersistent = (IGame_Persistent*)NEW_INSTANCE(CLSID_GAME_PERSISTANT);
+	g_SpatialSpace = xr_new<ISpatial_DB>();
+	g_SpatialSpacePhysic = xr_new<ISpatial_DB>();
+	g_SpatialSpaceLights = xr_new<ISpatial_DB>();
+	Device.PumpStartupMessages();
+
+	// Destroy LOGO (transfer focus to the render window if the splash itself was focused)
+	const bool splashHadFocus = (logoWindow && GetForegroundWindow() == logoWindow);
+	DestroyWindow(logoWindow);
+	logoWindow = NULL;
+	if (splashHadFocus && Device.m_hWnd)
+		SetForegroundWindow(Device.m_hWnd);
+
+	//Discord Rich Presence - Rezy
+	Init_Discord();
+	Device.PumpStartupMessages();
+
+	//Reshade
+	use_reshade = init_reshade();
+	Device.PumpStartupMessages();
+	if (use_reshade)
+		Msg("[ReShade]: Loaded compatibility addon");
+	else
+		Msg("[ReShade]: ReShade not installed or version too old - didn't load compatibility addon");
+
+	// Main cycle
+	Msg("* [x-ray]: Starting Main Loop");
+	//Memory.mem_usage();
+
+	Device.Run();
+
+	// Discord
+	clearDiscordPresence();
+
+	//Reshade
+	if (use_reshade)
+		unregister_reshade();
+
+	// Destroy APP
+	xr_delete(g_SpatialSpacePhysic);
+	xr_delete(g_SpatialSpace);
+	xr_delete(g_SpatialSpaceLights);
+	DEL_INSTANCE(g_pGamePersistent);
+
+	xr_delete(pApp);
+	pApp = NULL;
+
+	Engine.Event.Dump();
+
+	// Destroying
+	//. destroySound();
+	destroyInput();
+
+	if (!g_bBenchmark && !g_SASH.IsRunning())
+		destroySettings();
+
+	LALib.OnDestroy();
+
+	if (!g_bBenchmark && !g_SASH.IsRunning())
+		destroyConsole();
+	else
+		Console->Destroy();
+
+	destroySound();
+
+#ifndef DEDICATED_SERVER
+	free_vid_monitor_list();
+#endif
+
+	destroyEngine();
+}
+
+static INT_PTR CALLBACK logDlgProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
+{
+	switch (msg)
+	{
+	case WM_DESTROY:
+		break;
+	case WM_CLOSE:
+		DestroyWindow(hw);
+		break;
+	case WM_COMMAND:
+		if (LOWORD(wp) == IDCANCEL)
+			DestroyWindow(hw);
+		break;
+	default:
+		return FALSE;
+	}
+	return TRUE;
+}
+
+// Always request high performance GPU
+extern "C"
+{
+	// https://docs.nvidia.com/gameworks/content/technologies/desktop/optimus.htm
+	_declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001; // NVIDIA Optimus
+
+	// https://gpuopen.com/amdpowerxpressrequesthighperformance/
+	_declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001; // PowerXpress or Hybrid Graphics
+}
+
+/*
+void test_rtc ()
+{
+CStatTimer tMc,tM,tC,tD;
+u32 bytes=0;
+tMc.FrameStart ();
+tM.FrameStart ();
+tC.FrameStart ();
+tD.FrameStart ();
+::Random.seed (0x12071980);
+for (u32 test=0; test<10000; test++)
+{
+u32 in_size = ::Random.randI(1024,256*1024);
+u32 out_size_max = rtc_csize (in_size);
+u8* p_in = xr_alloc<u8> (in_size);
+u8* p_in_tst = xr_alloc<u8> (in_size);
+u8* p_out = xr_alloc<u8> (out_size_max);
+for (u32 git=0; git<in_size; git++) p_in[git] = (u8)::Random.randI (8); // garbage
+bytes += in_size;
+
+tMc.Begin ();
+memcpy (p_in_tst,p_in,in_size);
+tMc.End ();
+
+tM.Begin ();
+CopyMemory(p_in_tst,p_in,in_size);
+tM.End ();
+
+tC.Begin ();
+u32 out_size = rtc_compress (p_out,out_size_max,p_in,in_size);
+tC.End ();
+
+tD.Begin ();
+u32 in_size_tst = rtc_decompress(p_in_tst,in_size,p_out,out_size);
+tD.End ();
+
+// sanity check
+R_ASSERT (in_size == in_size_tst);
+for (u32 tit=0; tit<in_size; tit++) R_ASSERT(p_in[tit] == p_in_tst[tit]); // garbage
+
+xr_free (p_out);
+xr_free (p_in_tst);
+xr_free (p_in);
+}
+tMc.FrameEnd (); float rMc = 1000.f*(float(bytes)/tMc.result)/(1024.f*1024.f);
+tM.FrameEnd (); float rM = 1000.f*(float(bytes)/tM.result)/(1024.f*1024.f);
+tC.FrameEnd (); float rC = 1000.f*(float(bytes)/tC.result)/(1024.f*1024.f);
+tD.FrameEnd (); float rD = 1000.f*(float(bytes)/tD.result)/(1024.f*1024.f);
+Msg ("* memcpy: %5.2f M/s (%3.1f%%)",rMc,100.f*rMc/rMc);
+Msg ("* mm-memcpy: %5.2f M/s (%3.1f%%)",rM,100.f*rM/rMc);
+Msg ("* compression: %5.2f M/s (%3.1f%%)",rC,100.f*rC/rMc);
+Msg ("* decompression: %5.2f M/s (%3.1f%%)",rD,100.f*rD/rMc);
+}
+*/
+extern void testbed(void);
+
+// video
+/*
+static HINSTANCE g_hInstance ;
+static HINSTANCE g_hPrevInstance ;
+static int g_nCmdShow ;
+void __cdecl intro_dshow_x (void*)
+{
+IntroDSHOW_wnd (g_hInstance,g_hPrevInstance,"GameData\\Stalker_Intro.avi",g_nCmdShow);
+g_bIntroFinished = TRUE ;
+}
+*/
+#define dwStickyKeysStructSize sizeof( STICKYKEYS )
+#define dwFilterKeysStructSize sizeof( FILTERKEYS )
+#define dwToggleKeysStructSize sizeof( TOGGLEKEYS )
+
+struct damn_keys_filter
+{
+	BOOL bScreenSaverState;
+
+	// Sticky & Filter & Toggle keys
+
+	STICKYKEYS StickyKeysStruct;
+	FILTERKEYS FilterKeysStruct;
+	TOGGLEKEYS ToggleKeysStruct;
+
+	DWORD dwStickyKeysFlags;
+	DWORD dwFilterKeysFlags;
+	DWORD dwToggleKeysFlags;
+
+	damn_keys_filter()
+	{
+		// Screen saver stuff
+
+		bScreenSaverState = FALSE;
+
+		// Saveing current state
+		SystemParametersInfo(SPI_GETSCREENSAVEACTIVE, 0, (PVOID)&bScreenSaverState, 0);
+
+		if (bScreenSaverState)
+			// Disable screensaver
+			SystemParametersInfo(SPI_SETSCREENSAVEACTIVE, FALSE, NULL, 0);
+
+		dwStickyKeysFlags = 0;
+		dwFilterKeysFlags = 0;
+		dwToggleKeysFlags = 0;
+
+
+		ZeroMemory(&StickyKeysStruct, dwStickyKeysStructSize);
+		ZeroMemory(&FilterKeysStruct, dwFilterKeysStructSize);
+		ZeroMemory(&ToggleKeysStruct, dwToggleKeysStructSize);
+
+		StickyKeysStruct.cbSize = dwStickyKeysStructSize;
+		FilterKeysStruct.cbSize = dwFilterKeysStructSize;
+		ToggleKeysStruct.cbSize = dwToggleKeysStructSize;
+
+		// Saving current state
+		SystemParametersInfo(SPI_GETSTICKYKEYS, dwStickyKeysStructSize, (PVOID)&StickyKeysStruct, 0);
+		SystemParametersInfo(SPI_GETFILTERKEYS, dwFilterKeysStructSize, (PVOID)&FilterKeysStruct, 0);
+		SystemParametersInfo(SPI_GETTOGGLEKEYS, dwToggleKeysStructSize, (PVOID)&ToggleKeysStruct, 0);
+
+		if (StickyKeysStruct.dwFlags & SKF_AVAILABLE)
+		{
+			// Disable StickyKeys feature
+			dwStickyKeysFlags = StickyKeysStruct.dwFlags;
+			StickyKeysStruct.dwFlags = 0;
+			SystemParametersInfo(SPI_SETSTICKYKEYS, dwStickyKeysStructSize, (PVOID)&StickyKeysStruct, 0);
+		}
+
+		if (FilterKeysStruct.dwFlags & FKF_AVAILABLE)
+		{
+			// Disable FilterKeys feature
+			dwFilterKeysFlags = FilterKeysStruct.dwFlags;
+			FilterKeysStruct.dwFlags = 0;
+			SystemParametersInfo(SPI_SETFILTERKEYS, dwFilterKeysStructSize, (PVOID)&FilterKeysStruct, 0);
+		}
+
+		if (ToggleKeysStruct.dwFlags & TKF_AVAILABLE)
+		{
+			// Disable FilterKeys feature
+			dwToggleKeysFlags = ToggleKeysStruct.dwFlags;
+			ToggleKeysStruct.dwFlags = 0;
+			SystemParametersInfo(SPI_SETTOGGLEKEYS, dwToggleKeysStructSize, (PVOID)&ToggleKeysStruct, 0);
+		}
+	}
+
+	~damn_keys_filter()
+	{
+		if (bScreenSaverState)
+			// Restoring screen saver
+			SystemParametersInfo(SPI_SETSCREENSAVEACTIVE, TRUE, NULL, 0);
+
+		if (dwStickyKeysFlags)
+		{
+			// Restore StickyKeys feature
+			StickyKeysStruct.dwFlags = dwStickyKeysFlags;
+			SystemParametersInfo(SPI_SETSTICKYKEYS, dwStickyKeysStructSize, (PVOID)&StickyKeysStruct, 0);
+		}
+
+		if (dwFilterKeysFlags)
+		{
+			// Restore FilterKeys feature
+			FilterKeysStruct.dwFlags = dwFilterKeysFlags;
+			SystemParametersInfo(SPI_SETFILTERKEYS, dwFilterKeysStructSize, (PVOID)&FilterKeysStruct, 0);
+		}
+
+		if (dwToggleKeysFlags)
+		{
+			// Restore FilterKeys feature
+			ToggleKeysStruct.dwFlags = dwToggleKeysFlags;
+			SystemParametersInfo(SPI_SETTOGGLEKEYS, dwToggleKeysStructSize, (PVOID)&ToggleKeysStruct, 0);
+		}
+	}
+};
+
+#undef dwStickyKeysStructSize
+#undef dwFilterKeysStructSize
+#undef dwToggleKeysStructSize
+
+#include "xr_ioc_cmd.h"
+
+//typedef void DUMMY_STUFF (const void*,const u32&,void*);
+//XRCORE_API DUMMY_STUFF *g_temporary_stuff;
+
+//#define TRIVIAL_ENCRYPTOR_DECODER
+//#include "trivial_encryptor.h"
+
+//#define RUSSIAN_BUILD
+
+#if 0
+void foo()
+{
+    typedef std::map<int, int> TEST_MAP;
+    TEST_MAP temp;
+    temp.insert(std::make_pair(0, 0));
+    TEST_MAP::const_iterator I = temp.upper_bound(2);
+    if (I == temp.end())
+        OutputDebugString("end() returned\r\n");
+    else
+        OutputDebugString("last element returned\r\n");
+
+    typedef void* pvoid;
+
+    LPCSTR path = "d:\\network\\stalker_net2";
+    FILE* f = fopen(path, "rb");
+    int file_handle = _fileno(f);
+    u32 buffer_size = _filelength(file_handle);
+    pvoid buffer = xr_malloc(buffer_size);
+    size_t result = fread(buffer, buffer_size, 1, f);
+    R_ASSERT3(!buffer_size || (result && (buffer_size >= result)), "Cannot read from file", path);
+    fclose(f);
+
+    u32 compressed_buffer_size = rtc_csize(buffer_size);
+    pvoid compressed_buffer = xr_malloc(compressed_buffer_size);
+    u32 compressed_size = rtc_compress(compressed_buffer, compressed_buffer_size, buffer, buffer_size);
+
+    LPCSTR compressed_path = "d:\\network\\stalker_net2.rtc";
+    FILE* f1 = fopen(compressed_path, "wb");
+    fwrite(compressed_buffer, compressed_size, 1, f1);
+    fclose(f1);
+}
+#endif // 0
+
+ENGINE_API bool g_dedicated_server = false;
+
+#ifndef DEDICATED_SERVER
+
+#endif // DEDICATED_SERVER
+
+int APIENTRY WinMain_impl(HINSTANCE hInstance,
+                          HINSTANCE hPrevInstance,
+                          char* lpCmdLine,
+                          int nCmdShow)
+{
+#ifdef DEDICATED_SERVER
+    Debug._initialize(true);
+#else // DEDICATED_SERVER
+	Debug._initialize(false);
+#endif // DEDICATED_SERVER
+
+	if (!IsDebuggerPresent())
+	{
+		HMODULE const kernel32 = LoadLibrary("kernel32.dll");
+		R_ASSERT(kernel32);
+
+		typedef BOOL (__stdcall*HeapSetInformation_type)(HANDLE, HEAP_INFORMATION_CLASS, PVOID, SIZE_T);
+		HeapSetInformation_type const heap_set_information =
+			(HeapSetInformation_type)GetProcAddress(kernel32, "HeapSetInformation");
+		if (heap_set_information)
+		{
+			ULONG HeapFragValue = 2;
+#ifdef DEBUG
+            BOOL const result =
+#endif // #ifdef DEBUG
+			heap_set_information(
+				GetProcessHeap(),
+				HeapCompatibilityInformation,
+				&HeapFragValue,
+				sizeof(HeapFragValue)
+			);
+#ifdef DEBUG
+			VERIFY2(result, "can't set process heap low fragmentation");
+#endif
+		}
+	}
+
+	// foo();
+#ifndef DEDICATED_SERVER
+
+	// Check for another instance
+#ifdef NO_MULTI_INSTANCES
+#define STALKER_PRESENCE_MUTEX "Local\\STALKER-COP"
+	char exePath[MAX_PATH] = {};
+	DWORD bytes = GetModuleFileNameA(NULL, exePath, MAX_PATH);
+	exePath[MAX_PATH - 1] = '\0';
+	if (bytes == 0)
+		return 2;
+
+	// Strip filename and focus on installation directory
+	char* cut = strrchr(exePath, '\\');
+	if (cut)
+		*cut = '\0';
+
+	// Normalize
+	xr_strlwr(exePath);
+
+	// Create hash
+	u32 pathHash = path_crc32(exePath, xr_strlen(exePath));
+
+	// Create unique mutex name  
+	string256 mutexName = {};
+	xr_sprintf(mutexName, sizeof(mutexName), STALKER_PRESENCE_MUTEX"_%08x", pathHash);
+
+	HANDLE hCheckPresenceMutex = CreateMutex(NULL, TRUE, mutexName);
+	if (!hCheckPresenceMutex)
+		return 2;
+
+	if (GetLastError() == ERROR_ALREADY_EXISTS)
+	{
+		CloseHandle(hCheckPresenceMutex);
+		return 1;
+	}
+#endif
+#else // DEDICATED_SERVER
+    g_dedicated_server = true;
+#endif // DEDICATED_SERVER
+
+#ifndef DEDICATED_SERVER
+	// Prevent Windows DWM from turning the splash or render window into a white
+	// "Not Responding" ghost window during slow MO2 USVFS startup or shader compilation.
+	DisableProcessWindowsGhosting();
+#endif
+
+	// Title window
+    logoWindow = CreateDialog(GetModuleHandle(NULL), MAKEINTRESOURCE(IDD_STARTUP), 0, logDlgProc);
+   
+	HWND logoPicture = GetDlgItem(logoWindow, IDC_STATIC_LOGO);
+	RECT logoRect;
+	GetWindowRect(logoPicture, &logoRect);
+	int splashW = logoRect.right - logoRect.left;
+	int splashH = logoRect.bottom - logoRect.top;
+
+	u32 screenW, screenH;
+	int monX, monY;
+	GetMonitorResolution(screenW, screenH);
+	GetMonitorPosition(monX, monY);
+	int x = monX + (screenW - splashW) / 2;
+	int y = monY + (screenH - splashH) / 2;
+
+    // verdatim: set the size of the splash window to be zero when the flag "-nosplashwindow" is given
+    if (strstr(GetCommandLine(), "-nosplashwindow")) {
+        splashW = int(0);
+        splashH = int(0);
+    }
+
+
+	SetWindowPos(
+		logoWindow,
+#ifndef DEBUG
+        HWND_TOP,
+#else
+        HWND_NOTOPMOST,
+#endif // NDEBUG
+		x,
+		y,
+		splashW,
+		splashH,
+		SWP_SHOWWINDOW
+	);
+	
+	UpdateWindow(logoWindow);
+
+	// AVI
+	g_bIntroFinished = TRUE;
+
+	g_sLaunchOnExit_app[0] = NULL;
+	g_sLaunchOnExit_params[0] = NULL;
+
+	LPCSTR fsgame_ltx_name = "-fsltx ";
+	string_path fsgame = "";
+	//MessageBox(0, lpCmdLine, "my cmd string", MB_OK);
+	if (LPCSTR pFs = strstr(lpCmdLine, fsgame_ltx_name))
+	{
+		int sz = xr_strlen(fsgame_ltx_name);
+		sscanf(pFs + sz, "%519[^ ]", fsgame);
+		//MessageBox(0, fsgame, "using fsltx", MB_OK);
+	}
+
+	// g_temporary_stuff = &trivial_encryptor::decode;
+
+	compute_build_id();
+	Core._initialize("xray", NULL, TRUE, fsgame[0] ? fsgame : NULL);
+	{
+		LPCSTR buildRenderer =
+#if defined(STATIC_RENDERER_R5)
+			"DX12"
+#elif defined(STATIC_RENDERER_R4)
+			"DX11"
+#elif defined(STATIC_RENDERER_R3)
+			"DX10"
+#elif defined(STATIC_RENDERER_R2)
+			"DX9"
+#elif defined(STATIC_RENDERER_R1)
+			"DX8"
+#else
+			"Multi-Renderer"
+#endif
+		;
+		LPCSTR buildProfile =
+#if defined(XRCORE_PROFILER)
+			", Profiled"
+#else
+			""
+#endif
+		;
+		Msg("NextRay Engine %s (%s%s, built %s %s)", NEXTRAY_ENGINE_VERSION, buildRenderer, buildProfile, __DATE__, __TIME__);
+	}
+	renderdoc_initialize();
+	Device.PumpStartupMessages();
+
+	InitSettings();
+	Device.PumpStartupMessages();
+	Msg(XRAY_MONOLITH_VERSION);
+
+	{
+		FS_FileSet fset;
+		FS.file_list(fset, "$game_data$", FS_ListFiles, "*");
+
+		// list all files in gamedata folder
+		u32 count = 0;
+		for (FS_FileSet::iterator it = fset.begin(); it != fset.end(); it++)
+		{
+			// skip virtual files from .db? archives, only interested in loose files
+			if ((*it).attrib != 0) continue;
+			Msg("gamedata: '%s'", (*it).name.c_str());
+
+			const u32 cutoff = 100;
+			if (++count >= cutoff)
+			{
+				u32 total = fset.size();
+				if (total > cutoff)
+				{
+					Msg("gamedata: ... %d more ...", total - cutoff);
+				}
+				break;
+			}
+		}
+	}
+
+	// Adjust player & computer name for Asian
+	if (pSettings->line_exist("string_table", "no_native_input"))
+	{
+		xr_strcpy(Core.UserName, sizeof(Core.UserName), "Player");
+		xr_strcpy(Core.CompName, sizeof(Core.CompName), "Computer");
+	}
+
+#ifndef DEDICATED_SERVER
+	{
+		damn_keys_filter filter;
+		(void)filter;
+#endif // DEDICATED_SERVER
+
+		FPU::m24r();
+		InitEngine();
+
+		InitInput();
+
+		InitConsole();
+
+		Engine.External.CreateRendererList();
+		Device.PumpStartupMessages();
+
+		LPCSTR benchName = "-batch_benchmark ";
+		if (LPCSTR pBench = strstr(Core.Params, benchName))
+		{
+			int sz = xr_strlen(benchName);
+			string64 b_name = {};
+			if (1 == sscanf(pBench + sz, "%63[^ ]", b_name) && b_name[0])
+			{
+				doBenchmark(b_name);
+				Core._destroy();
+				return 0;
+			}
+		}
+
+		extern bool ignore_verify;
+		ignore_verify = !Core.ParamsData.test(ECoreParams::dbgdev);
+
+		Msg("command line %s", Core.Params);
+		/*Msg("params: ");
+		for (const auto& v: Core.ParamsData.getBitsetAsMap())
+		{
+			Msg("%s: %s", v.first.c_str(), v.second ? "true" : "false");
+		}*/
+
+		LPCSTR sashName = "-openautomate ";
+		if (LPCSTR pSash = strstr(Core.Params, sashName))
+		{
+			int sz = xr_strlen(sashName);
+			string512 sash_arg = {};
+			if (1 == sscanf(pSash + sz, "%511[^ ]", sash_arg) && sash_arg[0])
+			{
+				//doBenchmark (sash_arg);
+				g_SASH.Init(sash_arg);
+				g_SASH.MainLoop();
+				return 0;
+			}
+		}
+
+		if (strstr(lpCmdLine, "-launcher"))
+		{
+			int l_res = doLauncher();
+			if (l_res != 0)
+				return 0;
+		};
+
+#ifndef DEDICATED_SERVER
+		if (Core.ParamsData.test(ECoreParams::r2a))
+			Console->Execute("renderer renderer_r2a");
+		else if (Core.ParamsData.test(ECoreParams::r2))
+			Console->Execute("renderer renderer_r2");
+		else
+		{
+			CCC_LoadCFG_custom* pTmp = xr_new<CCC_LoadCFG_custom>("renderer ");
+			pTmp->Execute(Console->ConfigFile);
+			xr_delete(pTmp);
+		}
+#else
+        Console->Execute("renderer renderer_r1");
+#endif
+		//. InitInput ( );
+		Engine.External.Initialize();
+		Device.PumpStartupMessages();
+		Console->Execute("stat_memory_async");
+
+		Startup();
+		Core._destroy();
+
+		// check for need to execute something external
+		if (/*xr_strlen(g_sLaunchOnExit_params) && */xr_strlen(g_sLaunchOnExit_app))
+		{
+			//CreateProcess need to return results to next two structures
+			STARTUPINFO si;
+			PROCESS_INFORMATION pi;
+			ZeroMemory(&si, sizeof(si));
+			si.cb = sizeof(si);
+			ZeroMemory(&pi, sizeof(pi));
+			//We use CreateProcess to setup working folder
+			char const* temp_wf = (xr_strlen(g_sLaunchWorkingFolder) > 0) ? g_sLaunchWorkingFolder : NULL;
+			CreateProcess(g_sLaunchOnExit_app, g_sLaunchOnExit_params, NULL, NULL, FALSE, 0, NULL,
+			              temp_wf, &si, &pi);
+		}
+#ifndef DEDICATED_SERVER
+#ifdef NO_MULTI_INSTANCES
+		// Delete application presence mutex
+		CloseHandle(hCheckPresenceMutex);
+#endif
+	}
+	// here damn_keys_filter class instanse will be destroyed
+#endif // DEDICATED_SERVER
+
+	return 0;
+}
+
+int stack_overflow_exception_filter(int exception_code)
+{
+	if (exception_code == EXCEPTION_STACK_OVERFLOW)
+	{
+		// Do not call _resetstkoflw here, because
+		// at this point, the stack is not yet unwound.
+		// Instead, signal that the handler (the __except block)
+		// is to be executed.
+		return EXCEPTION_EXECUTE_HANDLER;
+	}
+	else
+		return EXCEPTION_CONTINUE_SEARCH;
+}
+
+//extern BOOL DllMainOpenAL32(HANDLE module, DWORD reason, LPVOID reserved);
+extern BOOL DllMainXrCore(HANDLE hinstDLL, DWORD ul_reason_for_call, LPVOID lpvReserved);
+extern BOOL DllMainXrPhysics(HANDLE hModule, DWORD ul_reason_for_call, LPVOID lpReserved);
+
+//extern BOOL DllMainXrGame(HANDLE hModule, u32 ul_reason_for_call, LPVOID lpReserved);
+//
+//extern BOOL DllMainXrRenderR1(HANDLE hModule, DWORD  ul_reason_for_call, LPVOID lpReserved);
+//extern BOOL DllMainXrRenderR2(HANDLE hModule, DWORD  ul_reason_for_call, LPVOID lpReserved);
+//extern BOOL DllMainXrRenderR3(HANDLE hModule, DWORD  ul_reason_for_call, LPVOID lpReserved);
+//extern BOOL DllMainXrRenderR4(HANDLE hModule, DWORD  ul_reason_for_call, LPVOID lpReserved);
+
+int APIENTRY WinMain(HINSTANCE hInstance,
+                     HINSTANCE hPrevInstance,
+                     char* lpCmdLine,
+                     int nCmdShow)
+{
+  // Initialize LuaJIT low-memory pool FIRST, before any DLLs load and fragment
+	// the lower 2GB address space.
+	XR_EARLY_INIT();
+  
+	// Enable per-monitor DPI awareness so GetMonitorInfo returns real pixel sizes.
+	// Without this, monitors with different DPI scaling report wrong resolutions
+	// (e.g. a 1920x1080 secondary monitor reports 2400x1290 when primary is at 125%).
+	// Uses dynamic loading since _WIN32_WINNT is too old for these APIs.
+	// Try Win10 1703+ API first, fall back to Win 8.1+ API, silently skip on Win 7 or older.
+	{
+		bool dpi_set = false;
+		HMODULE user32 = GetModuleHandleA("user32.dll");
+		if (user32)
+		{
+			typedef BOOL(WINAPI* pfnSetProcessDpiAwarenessContext)(HANDLE);
+			auto fn = (pfnSetProcessDpiAwarenessContext)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
+			if (fn)
+				dpi_set = fn(/*DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2*/ (HANDLE)-4) != FALSE;
+		}
+		if (!dpi_set)
+		{
+			HMODULE shcore = LoadLibraryA("Shcore.dll");
+			if (shcore)
+			{
+				typedef HRESULT(WINAPI* pfnSetProcessDpiAwareness)(int);
+				auto fn = (pfnSetProcessDpiAwareness)GetProcAddress(shcore, "SetProcessDpiAwareness");
+				if (fn)
+					fn(/*PROCESS_PER_MONITOR_DPI_AWARE*/ 2);
+				FreeLibrary(shcore);
+			}
+		}
+	}
+  
+	//DllMainOpenAL32(NULL, DLL_PROCESS_ATTACH, NULL);
+	DllMainXrCore(NULL, DLL_PROCESS_ATTACH, NULL);
+	DllMainXrPhysics(NULL, DLL_PROCESS_ATTACH, NULL);
+
+	DllMainXrCore(NULL, DLL_THREAD_ATTACH, NULL);
+
+	__try
+	{
+		WinMain_impl(hInstance, hPrevInstance, lpCmdLine, nCmdShow);
+	}
+	__except (stack_overflow_exception_filter(GetExceptionCode()))
+	{
+		_resetstkoflw();
+		FATAL("stack overflow");
+	}
+
+	DllMainXrPhysics(NULL, DLL_PROCESS_DETACH, NULL);
+	DllMainXrCore(NULL, DLL_PROCESS_DETACH, NULL);
+	//DllMainOpenAL32(NULL, DLL_PROCESS_DETACH, NULL);
+
+	return (0);
+}
+
+LPCSTR _GetFontTexName(LPCSTR section) { return GetFontTextureName(section); }
+
+void _InitializeFont(CGameFont*& F, LPCSTR section, u32 flags)
+{
+	LPCSTR font_tex_name = _GetFontTexName(section);
+	R_ASSERT(font_tex_name);
+
+	LPCSTR sh_name = pSettings->r_string(section, "shader");
+	if (!F)
+	{
+		F = xr_new<CGameFont>(sh_name, font_tex_name, flags);
+	}
+	else
+		F->Initialize(sh_name, font_tex_name);
+
+	if (pSettings->line_exist(section, "size"))
+	{
+		float sz = pSettings->r_float(section, "size");
+		if (flags & CGameFont::fsDeviceIndependent) F->SetHeightI(sz);
+		else F->SetHeight(sz);
+	}
+	if (pSettings->line_exist(section, "interval"))
+		F->SetInterval(pSettings->r_fvector2(section, "interval"));
+}
+
+CApplication::CApplication()
+{
+	ll_dwReference = 0;
+
+	max_load_stage = 0;
+
+	// events
+	eQuit = Engine.Event.Handler_Attach("KERNEL:quit", this);
+	eStart = Engine.Event.Handler_Attach("KERNEL:start", this);
+	eStartLoad = Engine.Event.Handler_Attach("KERNEL:load", this);
+	eDisconnect = Engine.Event.Handler_Attach("KERNEL:disconnect", this);
+	eConsole = Engine.Event.Handler_Attach("KERNEL:console", this);
+	eStartMPDemo = Engine.Event.Handler_Attach("KERNEL:start_mp_demo", this);
+
+	// levels
+	Level_Current = u32(-1);
+	Level_Scan();
+
+	// Font
+	pFontSystem = NULL;
+
+	// Register us
+	Device.seqFrame.Add(this, REG_PRIORITY_HIGH + 1000);
+
+	if (psDeviceFlags.test(mtSound)) Device.seqFrameMT.Add(&SoundProcessor);
+	else Device.seqFrame.Add(&SoundProcessor);
+
+	Console->Show();
+
+	// App Title
+	// app_title[ 0 ] = '\0';
+	ls_header[0] = '\0';
+	ls_tip_number[0] = '\0';
+	ls_tip[0] = '\0';
+}
+
+CApplication::~CApplication()
+{
+	Console->Hide();
+
+	// font
+	xr_delete(pFontSystem);
+
+	Device.seqFrameMT.Remove(&SoundProcessor);
+	Device.seqFrame.Remove(&SoundProcessor);
+	Device.seqFrame.Remove(this);
+
+
+	// events
+	Engine.Event.Handler_Detach(eConsole, this);
+	Engine.Event.Handler_Detach(eDisconnect, this);
+	Engine.Event.Handler_Detach(eStartLoad, this);
+	Engine.Event.Handler_Detach(eStart, this);
+	Engine.Event.Handler_Detach(eQuit, this);
+	Engine.Event.Handler_Detach(eStartMPDemo, this);
+}
+
+extern CRenderDevice Device;
+
+void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
+{
+	if (E == eQuit)
+	{
+		Device.FlushRenderThread();
+		g_SASH.EndBenchmark();
+
+		PostQuitMessage(0);
+
+		for (u32 i = 0; i < Levels.size(); i++)
+		{
+			xr_free(Levels[i].folder);
+			xr_free(Levels[i].name);
+		}
+		Levels.clear();
+	}
+	else if (E == eStart)
+	{
+		PROF_EVENT("CApplication::OnEvent: eStart", PROF_CAT(Scene));
+		Device.FlushRenderThread();
+		LPSTR op_server = LPSTR(P1);
+		LPSTR op_client = LPSTR(P2);
+		Level_Current = u32(-1);
+		R_ASSERT(0 == g_pGameLevel);
+		R_ASSERT(0 != g_pGamePersistent);
+
+#ifdef NO_SINGLE
+        Console->Execute("main_menu on");
+        if ((op_server == NULL) ||
+                (!xr_strlen(op_server)) ||
+                (
+                    (strstr(op_server, "/dm") || strstr(op_server, "/deathmatch") ||
+                     strstr(op_server, "/tdm") || strstr(op_server, "/teamdeathmatch") ||
+                     strstr(op_server, "/ah") || strstr(op_server, "/artefacthunt") ||
+                     strstr(op_server, "/cta") || strstr(op_server, "/capturetheartefact")
+                    ) &&
+                    !strstr(op_server, "/alife")
+                )
+           )
+#endif // #ifdef NO_SINGLE
+		{
+			Console->Execute("main_menu off");
+			Console->Hide();
+			//! this line is commented by Dima
+			//! because I don't see any reason to reset device here
+			//! Device.Reset (false);
+			//-----------------------------------------------------------
+			g_pGamePersistent->PreStart(op_server);
+			//-----------------------------------------------------------
+			g_pGameLevel = (IGame_Level*)NEW_INSTANCE(CLSID_GAME_LEVEL);
+			pApp->LoadBegin();
+			g_pGamePersistent->Start(op_server);
+			g_pGameLevel->net_Start(op_server, op_client);
+			pApp->LoadEnd();
+		}
+		xr_free(op_server);
+		xr_free(op_client);
+	}
+	else if (E == eDisconnect)
+	{
+		Device.FlushRenderThread();
+		ls_header[0] = '\0';
+		ls_tip_number[0] = '\0';
+		ls_tip[0] = '\0';
+
+		if (g_pGameLevel)
+		{
+			Console->Hide();
+			g_pGameLevel->net_Stop();
+			DEL_INSTANCE(g_pGameLevel);
+			Console->Show();
+
+			if ((FALSE == Engine.Event.Peek("KERNEL:quit")) && (FALSE == Engine.Event.Peek("KERNEL:start")))
+			{
+				Console->Execute("main_menu off");
+				Console->Execute("main_menu on");
+			}
+		}
+		R_ASSERT(0 != g_pGamePersistent);
+		g_pGamePersistent->Disconnect();
+	}
+	else if (E == eConsole)
+	{
+		LPSTR command = (LPSTR)P1;
+		Console->ExecuteCommand(command, false);
+		xr_free(command);
+	}
+	else if (E == eStartMPDemo)
+	{
+		Device.FlushRenderThread();
+		LPSTR demo_file = LPSTR(P1);
+
+		R_ASSERT(0 == g_pGameLevel);
+		R_ASSERT(0 != g_pGamePersistent);
+
+		Console->Execute("main_menu off");
+		Console->Hide();
+		Device.Reset(false);
+
+		g_pGameLevel = (IGame_Level*)NEW_INSTANCE(CLSID_GAME_LEVEL);
+		shared_str server_options = g_pGameLevel->OpenDemoFile(demo_file);
+
+		//-----------------------------------------------------------
+		g_pGamePersistent->PreStart(server_options.c_str());
+		//-----------------------------------------------------------
+
+		pApp->LoadBegin();
+		g_pGamePersistent->Start(""); //server_options.c_str()); - no prefetch !
+		g_pGameLevel->net_StartPlayDemo();
+		pApp->LoadEnd();
+
+		xr_free(demo_file);
+	}
+}
+
+static CTimer phase_timer;
+extern ENGINE_API BOOL g_appLoaded = FALSE;
+ENGINE_API int psLoadingScreenEarly = 0;
+//AVO: used by SPAWN_ANTIFREEZE (by alpet)
+extern ENGINE_API BOOL g_bootComplete = FALSE;
+//-AVO
+
+void CApplication::LoadBegin()
+{
+	Device.FlushRenderThread();
+	ll_dwReference++;
+	if (1 == ll_dwReference)
+	{
+		g_appLoaded = FALSE;
+
+		//AVO:
+		g_bootComplete = FALSE;
+		//-AVO
+
+#ifndef DEDICATED_SERVER
+		_InitializeFont(pFontSystem, "ui_font_letterica18_russian", 0);
+
+		m_pRender->LoadBegin();
+		if (psLoadingScreenEarly)
+			m_pRender->setLevelLogo(m_loading_logo);
+#endif
+		phase_timer.Start();
+		load_stage = 0;
+	}
+}
+
+void CApplication::LoadEnd()
+{
+	ll_dwReference--;
+	if (0 == ll_dwReference)
+	{
+		Msg("* phase time: %d ms", phase_timer.GetElapsed_ms());
+		if (Core.isDebug())
+		{
+			Msg("* phase cmem: %lld K", Memory.mem_usage() / 1024);
+			Console->Execute("stat_memory_async");
+		}
+		g_appLoaded = TRUE;
+		m_loading_logo_level[0] = 0;
+		m_loading_logo[0] = 0;
+		// DUMP_PHASE;
+	}
+}
+
+void CApplication::destroy_loading_shaders()
+{
+	m_pRender->destroy_loading_shaders();
+
+	//AVO:
+	g_bootComplete = TRUE;
+	//-AVO
+
+	//hLevelLogo.destroy ();
+	//sh_progress.destroy ();
+	//. ::Sound->mute (false);
+}
+
+//u32 calc_progress_color(u32, u32, int, int);
+
+PROTECT_API void CApplication::LoadDraw()
+{
+	PROF_EVENT(PROF_CAT(UI));
+
+	if (g_appLoaded) return;
+	Device.dwFrame += 1;
+
+
+	if (!Device.Begin()) return;
+
+	if (g_dedicated_server)
+		Console->OnRender();
+	else
+		load_draw_internal();
+
+	Device.End();
+}
+
+void CApplication::LoadTitleInt(LPCSTR str1, LPCSTR str2, LPCSTR str3)
+{
+	xr_strcpy(ls_header, str1);
+	xr_strcpy(ls_tip_number, str2);
+	xr_strcpy(ls_tip, str3);
+	// LoadDraw ();
+}
+
+void CApplication::LoadStage()
+{
+	load_stage++;
+	VERIFY(ll_dwReference);
+	Msg("* phase time: %d ms", phase_timer.GetElapsed_ms());
+	phase_timer.Start();
+	//Msg("* phase cmem: %lld K", Memory.mem_usage() / 1024);
+
+	if (g_pGamePersistent->GameType() == 1 && !xr_strcmp(g_pGamePersistent->m_game_params.m_alife, "alife"))
+		max_load_stage = 17;
+	else
+		max_load_stage = 14;
+	LoadDraw();
+}
+
+void CApplication::LoadSwitch()
+{
+}
+
+// Sequential
+void CApplication::OnFrame()
+{
+	PROF_EVENT(PROF_CAT(GameLogic));
+
+	Engine.Event.OnFrame();
+	g_SpatialSpace->update();
+	g_SpatialSpacePhysic->update();
+}
+
+void CApplication::Level_Append(LPCSTR folder)
+{
+	PROF_EVENT(PROF_CAT(IO));
+
+	string_path N1, N2, N3, N4;
+	strconcat(sizeof(N1), N1, folder, "level");
+	strconcat(sizeof(N2), N2, folder, "level.ltx");
+	strconcat(sizeof(N3), N3, folder, "level.geom");
+	strconcat(sizeof(N4), N4, folder, "level.cform");
+	if (
+		FS.exist("$game_levels$", N1) &&
+		FS.exist("$game_levels$", N2) &&
+		FS.exist("$game_levels$", N3) &&
+		FS.exist("$game_levels$", N4)
+	)
+	{
+		sLevelInfo LI;
+		LI.folder = xr_strdup(folder);
+		LI.name = 0;
+		Levels.push_back(LI);
+	}
+}
+
+void CApplication::Level_Scan()
+{
+	PROF_EVENT(PROF_CAT(IO));
+
+	//SECUROM_MARKER_PERFORMANCE_ON(8)
+
+	for (u32 i = 0; i < Levels.size(); i++)
+	{
+		xr_free(Levels[i].folder);
+		xr_free(Levels[i].name);
+	}
+	Levels.clear();
+
+
+	xr_vector<char*>* folder = FS.file_list_open("$game_levels$", FS_ListFolders | FS_RootOnly);
+	//. R_ASSERT (folder&&folder->size());
+
+	for (u32 i = 0; i < folder->size(); ++i)
+		Level_Append((*folder)[i]);
+
+	FS.file_list_close(folder);
+
+	//SECUROM_MARKER_PERFORMANCE_OFF(8)
+}
+
+void gen_logo_name(string_path& dest, LPCSTR level_name, int num)
+{
+	PROF_EVENT(PROF_CAT(IO));
+
+	strconcat(sizeof(dest), dest, "intro\\intro_", level_name);
+
+	u32 len = xr_strlen(dest);
+	if (dest[len - 1] == '\\')
+		dest[len - 1] = 0;
+
+	string16 buff;
+	xr_strcat(dest, sizeof(dest), "_");
+	xr_strcat(dest, sizeof(dest), itoa(num + 1, buff, 10));
+}
+
+void CApplication::LoadScreenSetLevelLogo(LPCSTR level_name)
+{
+	if (!psLoadingScreenEarly)
+	{
+		m_loading_logo_level[0] = 0;
+		m_loading_logo[0] = 0;
+		return;
+	}
+
+	if (!level_name || !level_name[0])
+		return;
+
+	string_path folder;
+	xr_strcpy(folder, level_name);
+	if (folder[xr_strlen(folder) - 1] != '\\')
+		xr_strcat(folder, "\\");
+	if (!stricmp(m_loading_logo_level, folder))
+		return;
+
+	xr_strcpy(m_loading_logo_level, folder);
+	m_loading_logo[0] = 0;
+	int count = 0;
+	string_path candidate, file;
+	while (true)
+	{
+		gen_logo_name(candidate, folder, count);
+		if (!FS.exist(file, "$game_textures$", candidate, ".dds"))
+			break;
+		++count;
+	}
+	if (count)
+	{
+		// Preview a cosmetic choice; Level_Set retains the original gameplay RNG draw.
+		CRandom preview_random = ::Random;
+		gen_logo_name(m_loading_logo, folder, preview_random.randI(count));
+	}
+	if (ll_dwReference && !g_dedicated_server)
+		m_pRender->setLevelLogo(m_loading_logo);
+}
+
+void CApplication::Level_Set(u32 L)
+{
+	PROF_EVENT(PROF_CAT(IO));
+
+	//SECUROM_MARKER_PERFORMANCE_ON(9)
+
+	if (L >= Levels.size()) return;
+
+	static string_path path;
+
+	if (Level_Current != L)
+	{
+		// The level_load worker calls this too (IGame_Level::Load), never re-point $level$ for an unchanged level
+		FS.get_path("$level$")->_set(Levels[L].folder);
+		path[0] = 0;
+
+		Level_Current = L;
+
+		int count = 0;
+		while (true)
+		{
+			string_path temp2;
+			gen_logo_name(path, Levels[L].folder, count);
+			if (FS.exist(temp2, "$game_textures$", path, ".dds") || FS.exist(temp2, "$level$", path, ".dds"))
+				count++;
+			else
+				break;
+		}
+
+		if (count)
+		{
+			int num = ::Random.randI(count);
+			gen_logo_name(path, Levels[L].folder, num);
+		}
+		else if (psLoadingScreenEarly)
+			path[0] = 0;
+	}
+
+	// Keep the early image through level activation; the legacy selection above
+	// preserves RNG ordering and supports level-local artwork once $level$ changes.
+	if (psLoadingScreenEarly)
+	{
+		LPCSTR logo = path;
+		if (!stricmp(m_loading_logo_level, Levels[L].folder) && m_loading_logo[0])
+			logo = m_loading_logo;
+		m_pRender->setLevelLogo(logo);
+	}
+	else if (path[0])
+		m_pRender->setLevelLogo(path);
+
+	//SECUROM_MARKER_PERFORMANCE_OFF(9)
+}
+
+int CApplication::Level_ID(LPCSTR name, LPCSTR ver, bool bSet)
+{
+	PROF_EVENT(PROF_CAT(IO));
+
+	int result = -1;
+
+	////SECUROM_MARKER_SECURITY_ON(7)
+
+	CLocatorAPI::archives_it it = FS.m_archives.begin();
+	CLocatorAPI::archives_it it_e = FS.m_archives.end();
+	bool arch_res = false;
+
+	for (; it != it_e; ++it)
+	{
+		CLocatorAPI::archive& A = *it;
+		if (A.hSrcFile == NULL)
+		{
+			LPCSTR ln = A.header->r_string("header", "level_name");
+			LPCSTR lv = A.header->r_string("header", "level_ver");
+			if (0 == stricmp(ln, name) && 0 == stricmp(lv, ver))
+			{
+				FS.LoadArchive(A);
+				arch_res = true;
+			}
+		}
+	}
+
+	if (arch_res)
+		Level_Scan();
+
+	string256 buffer;
+	strconcat(sizeof(buffer), buffer, name, "\\");
+	for (u32 I = 0; I < Levels.size(); ++I)
+	{
+		if (0 == stricmp(buffer, Levels[I].folder))
+		{
+			result = int(I);
+			break;
+		}
+	}
+
+	if (bSet && result != -1)
+		Level_Set(result);
+
+	if (arch_res)
+		g_pGamePersistent->OnAssetsChanged();
+
+	////SECUROM_MARKER_SECURITY_OFF(7)
+
+	return result;
+}
+
+CInifile* CApplication::GetArchiveHeader(LPCSTR name, LPCSTR ver)
+{
+	PROF_EVENT(PROF_CAT(IO));
+
+	CLocatorAPI::archives_it it = FS.m_archives.begin();
+	CLocatorAPI::archives_it it_e = FS.m_archives.end();
+
+	for (; it != it_e; ++it)
+	{
+		CLocatorAPI::archive& A = *it;
+
+		LPCSTR ln = A.header->r_string("header", "level_name");
+		LPCSTR lv = A.header->r_string("header", "level_ver");
+		if (0 == stricmp(ln, name) && 0 == stricmp(lv, ver))
+		{
+			return A.header;
+		}
+	}
+	return NULL;
+}
+
+void CApplication::LoadAllArchives()
+{
+	PROF_EVENT(PROF_CAT(IO));
+
+	if (FS.load_all_unloaded_archives())
+	{
+		Level_Scan();
+		g_pGamePersistent->OnAssetsChanged();
+	}
+}
+
+//launcher stuff----------------------------
+extern "C" {
+typedef int __cdecl LauncherFunc(int);
+}
+
+HMODULE hLauncher = NULL;
+LauncherFunc* pLauncher = NULL;
+
+void InitLauncher()
+{
+	if (hLauncher)
+		return;
+	hLauncher = LoadLibrary("xrLauncher.dll");
+	if (0 == hLauncher)
+		R_CHK(GetLastError());
+	R_ASSERT2(hLauncher, "xrLauncher DLL raised exception during loading or there is no xrLauncher.dll at all");
+
+	pLauncher = (LauncherFunc*)GetProcAddress(hLauncher, "RunXRLauncher");
+	R_ASSERT2(pLauncher, "Cannot obtain RunXRLauncher function from xrLauncher.dll");
+};
+
+void FreeLauncher()
+{
+	if (hLauncher)
+	{
+		FreeLibrary(hLauncher);
+		hLauncher = NULL;
+		pLauncher = NULL;
+	};
+}
+
+int doLauncher()
+{
+	/*
+	execUserScript();
+	InitLauncher();
+	int res = pLauncher(0);
+	FreeLauncher();
+	if(res == 1) // do benchmark
+	g_bBenchmark = true;
+
+	if(g_bBenchmark){ //perform benchmark cycle
+	doBenchmark();
+
+	// InitLauncher ();
+	// pLauncher (2); //show results
+	// FreeLauncher ();
+
+	Core._destroy ();
+	return (1);
+
+	};
+	if(res==8){//Quit
+	Core._destroy ();
+	return (1);
+	}
+	*/
+	return 0;
+}
+
+void doBenchmark(LPCSTR name)
+{
+	g_bBenchmark = true;
+	string_path in_file;
+	FS.update_path(in_file, "$app_data_root$", name);
+	CInifile ini(in_file);
+	int test_count = ini.line_count("benchmark");
+	LPCSTR test_name, t;
+	shared_str test_command;
+	for (int i = 0; i < test_count; ++i)
+	{
+		ini.r_line("benchmark", i, &test_name, &t);
+		xr_strcpy(g_sBenchmarkName, test_name);
+
+		test_command = ini.r_string_wb("benchmark", test_name);
+		u32 cmdSize = test_command.size() + 1;
+		Core.Params = (char*)xr_realloc(Core.Params, cmdSize);
+		xr_strcpy(Core.Params, cmdSize, test_command.c_str());
+		xr_strlwr(Core.Params);
+		Core.ParamsData.reset();
+		xrParams::LoadParams();
+
+		if (pInput)
+			destroyInput();
+		InitInput();
+		if (i)
+		{
+			InitEngine();
+			if (Console && Console->Commands.empty())
+				Console->Initialize();
+		}
+
+		Engine.External.Initialize();
+
+		xr_strcpy(Console->ConfigFile, "user.ltx");
+		if (Core.ParamsData.test(ECoreParams::ltx))
+		{
+			if (LPCSTR pLtx = strstr(Core.Params, "-ltx "))
+			{
+				string64 c_name = {};
+				if (1 == sscanf(pLtx + 5, "%63[^ ]", c_name) && c_name[0])
+					xr_strcpy(Console->ConfigFile, c_name);
+			}
+		}
+
+		Startup();
+	}
+}
+#pragma optimize("g", off)
+void CApplication::load_draw_internal()
+{
+	m_pRender->load_draw_internal(*this);
+	/*
+	if(!sh_progress){
+	CHK_DX (HW.pDevice->Clear(0,0,D3DCLEAR_TARGET,D3DCOLOR_ARGB(0,0,0,0),1,0));
+	return;
+	}
+	// Draw logo
+	u32 Offset;
+	u32 C = 0xffffffff;
+	u32 _w = Device.dwWidth;
+	u32 _h = Device.dwHeight;
+	FVF::TL* pv = NULL;
+
+	//progress
+	float bw = 1024.0f;
+	float bh = 768.0f;
+	Fvector2 k; k.set(float(_w)/bw, float(_h)/bh);
+
+	RCache.set_Shader (sh_progress);
+	CTexture* T = RCache.get_ActiveTexture(0);
+	Fvector2 tsz;
+	tsz.set ((float)T->get_Width(),(float)T->get_Height());
+	Frect back_text_coords;
+	Frect back_coords;
+	Fvector2 back_size;
+
+	//progress background
+	static float offs = -0.5f;
+
+	back_size.set (1024,768);
+	back_text_coords.lt.set (0,0);back_text_coords.rb.add(back_text_coords.lt,back_size);
+	back_coords.lt.set (offs, offs); back_coords.rb.add(back_coords.lt,back_size);
+
+	back_coords.lt.mul (k);back_coords.rb.mul(k);
+
+	back_text_coords.lt.x/=tsz.x; back_text_coords.lt.y/=tsz.y; back_text_coords.rb.x/=tsz.x; back_text_coords.rb.y/=tsz.y;
+	pv = (FVF::TL*) RCache.Vertex.Lock(4,ll_hGeom.stride(),Offset);
+	pv->set (back_coords.lt.x, back_coords.rb.y, C,back_text_coords.lt.x, back_text_coords.rb.y); pv++;
+	pv->set (back_coords.lt.x, back_coords.lt.y, C,back_text_coords.lt.x, back_text_coords.lt.y); pv++;
+	pv->set (back_coords.rb.x, back_coords.rb.y, C,back_text_coords.rb.x, back_text_coords.rb.y); pv++;
+	pv->set (back_coords.rb.x, back_coords.lt.y, C,back_text_coords.rb.x, back_text_coords.lt.y); pv++;
+	RCache.Vertex.Unlock (4,ll_hGeom.stride());
+
+	RCache.set_Geometry (ll_hGeom);
+	RCache.Render (D3DPT_TRIANGLELIST,Offset,0,4,0,2);
+
+	//progress bar
+	back_size.set (268,37);
+	back_text_coords.lt.set (0,768);back_text_coords.rb.add(back_text_coords.lt,back_size);
+	back_coords.lt.set (379 ,726);back_coords.rb.add(back_coords.lt,back_size);
+
+	back_coords.lt.mul (k);back_coords.rb.mul(k);
+
+	back_text_coords.lt.x/=tsz.x; back_text_coords.lt.y/=tsz.y; back_text_coords.rb.x/=tsz.x; back_text_coords.rb.y/=tsz.y;
+
+
+
+	u32 v_cnt = 40;
+	pv = (FVF::TL*)RCache.Vertex.Lock (2*(v_cnt+1),ll_hGeom2.stride(),Offset);
+	FVF::TL* _pv = pv;
+	float pos_delta = back_coords.width()/v_cnt;
+	float tc_delta = back_text_coords.width()/v_cnt;
+	u32 clr = C;
+
+	for(u32 idx=0; idx<v_cnt+1; ++idx){
+	clr = calc_progress_color(idx,v_cnt,load_stage,max_load_stage);
+	pv->set (back_coords.lt.x+pos_delta*idx+offs, back_coords.rb.y+offs, 0+EPS_S, 1, clr, back_text_coords.lt.x+tc_delta*idx, back_text_coords.rb.y); pv++;
+	pv->set (back_coords.lt.x+pos_delta*idx+offs, back_coords.lt.y+offs, 0+EPS_S, 1, clr, back_text_coords.lt.x+tc_delta*idx, back_text_coords.lt.y); pv++;
+	}
+	VERIFY (u32(pv-_pv)==2*(v_cnt+1));
+	RCache.Vertex.Unlock (2*(v_cnt+1),ll_hGeom2.stride());
+
+	RCache.set_Geometry (ll_hGeom2);
+	RCache.Render (D3DPT_TRIANGLESTRIP, Offset, 2*v_cnt);
+
+
+	// Draw title
+	VERIFY (pFontSystem);
+	pFontSystem->Clear ();
+	pFontSystem->SetColor (color_rgba(157,140,120,255));
+	pFontSystem->SetAligment (CGameFont::alCenter);
+	pFontSystem->OutI (0.f,0.815f,app_title);
+	pFontSystem->OnRender ();
+
+
+	//draw level-specific screenshot
+	if(hLevelLogo){
+	Frect r;
+	r.lt.set (257,369);
+	r.lt.x += offs;
+	r.lt.y += offs;
+	r.rb.add (r.lt,Fvector2().set(512,256));
+	r.lt.mul (k);
+	r.rb.mul (k);
+	pv = (FVF::TL*) RCache.Vertex.Lock(4,ll_hGeom.stride(),Offset);
+	pv->set (r.lt.x, r.rb.y, C, 0, 1); pv++;
+	pv->set (r.lt.x, r.lt.y, C, 0, 0); pv++;
+	pv->set (r.rb.x, r.rb.y, C, 1, 1); pv++;
+	pv->set (r.rb.x, r.lt.y, C, 1, 0); pv++;
+	RCache.Vertex.Unlock (4,ll_hGeom.stride());
+
+	RCache.set_Shader (hLevelLogo);
+	RCache.set_Geometry (ll_hGeom);
+	RCache.Render (D3DPT_TRIANGLELIST,Offset,0,4,0,2);
+	}
+	*/
+}
+
+/*
+u32 calc_progress_color(u32 idx, u32 total, int stage, int max_stage)
+{
+if(idx>(total/2))
+idx = total-idx;
+
+
+float kk = (float(stage+1)/float(max_stage))*(total/2.0f);
+float f = 1/(exp((float(idx)-kk)*0.5f)+1.0f);
+
+return color_argb_f (f,1.0f,1.0f,1.0f);
+}
+*/

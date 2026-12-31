@@ -1,0 +1,185 @@
+////////////////////////////////////////////////////////////////////////////
+//	Module 		: level_path_builder.h
+//  Modified 	: 21.02.2005
+//  Modified 	: 21.02.2005
+//	Author		: Dmitriy Iassenev
+//	Description : Level path builder
+////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include "movement_manager.h"
+#include "level_path_manager.h"
+#include "detail_path_builder.h"
+
+class CLevelPathBuilder : public CDetailPathBuilder
+{
+private:
+	typedef CDetailPathBuilder inherited;
+
+private:
+	Fvector m_temp;
+	Fvector m_failed_dest_pos;
+	u32 m_start_vertex_id;
+	u32 m_dest_vertex_id;
+	u32 m_failed_dest_vertex_id;
+	const Fvector* m_precise_position;
+	u32 m_next_retry_time;
+	u32 m_last_fail_time;
+	bool m_has_failed_dest;
+	bool m_level_queued;
+	bool m_extrapolate_path;
+	bool m_use_delay_after_fail;
+
+private:
+	enum
+	{
+		time_to_wait_after_fail_min = u32(1500),
+		time_to_wait_after_fail_max = u32(2500),
+		min_dest_change_retry_cooldown = u32(400),
+	};
+
+public:
+	IC CLevelPathBuilder(CMovementManager* object) :
+		inherited(object),
+		m_failed_dest_pos(Fvector().set(0.f, 0.f, 0.f)),
+		m_start_vertex_id(u32(-1)),
+		m_dest_vertex_id(u32(-1)),
+		m_failed_dest_vertex_id(u32(-1)),
+		m_precise_position(nullptr),
+		m_next_retry_time(0),
+		m_last_fail_time(0),
+		m_has_failed_dest(false),
+		m_level_queued(false),
+		m_extrapolate_path(false),
+		m_use_delay_after_fail(true)
+	{
+	}
+
+	IC const u32& dest_vertex_id() const
+	{
+		return (m_dest_vertex_id);
+	}
+
+	IC void use_delay_after_fail(bool const value)
+	{
+		m_use_delay_after_fail = value;
+		if (!value)
+		{
+			m_next_retry_time = 0;
+			m_has_failed_dest = false;
+		}
+	}
+
+	IC void setup(const u32& start_vertex_id, const u32& dest_vertex_id, bool extrapolate_path,
+	              const Fvector* precise_position)
+	{
+		VERIFY(ai().level_graph().valid_vertex_id(start_vertex_id));
+		m_start_vertex_id = start_vertex_id;
+
+		VERIFY(ai().level_graph().valid_vertex_id(dest_vertex_id));
+		// Clear fail-backoff timer only when the AI picks a genuinely different destination
+		// (> 6m away from the failed goal) after a short cooldown, so cover/target switches
+		// stay responsive while moving players on unreachable terrain cannot trigger per-frame A* spam.
+		if (m_has_failed_dest && Device.dwTimeGlobal < m_next_retry_time &&
+			dest_vertex_id != m_failed_dest_vertex_id &&
+			Device.dwTimeGlobal >= m_last_fail_time + min_dest_change_retry_cooldown)
+		{
+			const Fvector& new_pos = ai().level_graph().vertex_position(dest_vertex_id);
+			if (new_pos.distance_to_sqr(m_failed_dest_pos) > _sqr(6.0f))
+			{
+				m_next_retry_time = 0;
+				m_has_failed_dest = false;
+			}
+		}
+		m_dest_vertex_id = dest_vertex_id;
+
+		m_extrapolate_path = extrapolate_path;
+		if (!precise_position)
+			m_precise_position = 0;
+		else
+		{
+			m_temp = *precise_position;
+			m_precise_position = &m_temp;
+		}
+	}
+
+	void register_to_process()
+	{
+		// demonized: Move next_retry_time check above m_object->m_wait_for_distributed_computation set to fix never resetting flag leading to stuck monsters
+		if (Device.dwTimeGlobal < m_next_retry_time)
+			return;
+		if (m_level_queued || m_object->m_wait_for_distributed_computation)
+			return;
+
+		m_level_queued = true;
+		m_object->m_wait_for_distributed_computation = true;
+		Device.seqPathBuild.push_back(xr_make_delegate(this, &CLevelPathBuilder::process));
+	}
+
+	void process_impl(bool separate_compute = false)
+	{
+		m_level_queued = false;
+		m_object->m_wait_for_distributed_computation = false;
+		m_object->level_path().build_path(m_start_vertex_id, m_dest_vertex_id);
+
+		if (m_object->level_path().failed())
+		{
+			if (m_use_delay_after_fail)
+			{
+				m_last_fail_time = Device.dwTimeGlobal;
+				m_next_retry_time = m_last_fail_time + Random.randI(time_to_wait_after_fail_min, time_to_wait_after_fail_max);
+				if (ai().level_graph().valid_vertex_id(m_dest_vertex_id))
+				{
+					m_failed_dest_vertex_id = m_dest_vertex_id;
+					m_failed_dest_pos = ai().level_graph().vertex_position(m_dest_vertex_id);
+					m_has_failed_dest = true;
+				}
+			}
+
+			m_object->m_path_state = CMovementManager::ePathStateBuildLevelPath;
+			return;
+		}
+
+		m_has_failed_dest = false;
+		m_object->level_path().select_intermediate_vertex();
+
+		m_object->m_path_state = CMovementManager::ePathStateBuildDetailPath;
+
+		m_object->detail().set_state_patrol_path(m_extrapolate_path);
+		m_object->detail().set_start_position(m_object->object().Position());
+		m_object->detail().set_start_direction(Fvector().setHP(-m_object->m_body.current.yaw, 0));
+
+		if (m_precise_position)
+			m_object->detail().set_dest_position(*m_precise_position);
+
+		inherited::setup(m_object->level_path().path(), m_object->level_path().intermediate_index());
+		inherited::process_impl(separate_compute);
+	}
+
+	void __stdcall process()
+	{
+		PROF_EVENT("CLevelPathBuilder::process", PROF_CAT(Navigation));
+		// demonized: disable the check since we already do it in register_to_process
+		/*if (Device.dwTimeGlobal < m_next_retry_time)
+			return;*/
+
+		m_object->build_level_path(true);
+	}
+
+	IC void remove()
+	{
+		if (m_level_queued)
+		{
+			m_level_queued = false;
+			m_object->m_wait_for_distributed_computation = false;
+		}
+
+		Device.remove_from_seq_path_build(
+			xr_make_delegate(
+				this,
+				&CLevelPathBuilder::process
+			)
+		);
+	}
+};

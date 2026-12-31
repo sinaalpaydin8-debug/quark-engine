@@ -1,0 +1,33 @@
+name: Build NextRay Bodycam (DX11)
+
+on:
+  push:
+    branches: [nextray-bodycam]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: microsoft/setup-msbuild@v3
+        with:
+          vs-version: "[18.0, 19.0)"
+          msbuild-architecture: "x64"
+      - name: Build DX11
+        run: msbuild src/engine-vs2026.sln /p:Configuration=DX11 /p:Platform=x64 /m /nologo /v:minimal
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NextRay-Bodycam-DX11
+          path: |
+            ./_build/_game/bin_dbg/*.exe
+            ./_build/_game/bin_dbg/*.pdb
+          if-no-files-found: error
+          retention-days: 14
